@@ -1,27 +1,58 @@
 # Bootstrap — Bringing a New Deployment Online
 
-End‑to‑end provisioning from hypervisors → VMs → base OS → services → hardening.
+End-to-end provisioning: hypervisors → VMs → base OS → services → firewall and SSH hardening, all from `deploy-homelab.yml`.
 
 ---
 
 ## Prerequisites
-- SSH connectivity to specified Proxmox servers from the control node.
-- Host declared in `hosts` under the appropriate group(s).
-- Functional network. If installing a router on a Proxmox server make sure this is done first. It is important to keep backups of router settings.
+
+- Proxmox installed by hand on every hypervisor, with **btrfs** (zstd compression). The playbook uses the `local-btrfs` storage.
+- A working network. If the router is a VM it must be on `virt1` and be running first; keep backups of its config (see opnsense.md and backups.md).
+- SSH as `root` from the control node to each Proxmox host with the YubiKey key named in `ansible.cfg`.
+- The control-node toolchain from the README (`.venv`, collections in `.ansible/collections`).
 
 ---
 
 ## Steps
 
 ### 1) Install Proxmox
-- Install Proxmox on all necessary hypervisors
-- Be sure to choose btrfs as the filesystem type with zstd compression during installation.
+Install Proxmox on all hypervisors and give them the addresses in `hosts` (virt1 `10.0.1.1`, virt2 `10.0.1.2`).
 
-### 2) Setup Hosts File
-- Make any adjustments needed to the hosts file including but not limited to updating VMIDs, IP addresses, Proxmox hosts, and required resources.
+### 2) Adjust the inventory and variables
+- `hosts`: VMIDs, IPs, `proxmox_host`, CPU, RAM and disk per VM. Every VM in the `vms` group is cloned; every host running containers must also be in `docker`.
+- `group_vars/all/config_vars.yml`: owner, `default_gateway`, `crowdsec_allowlist`, `backup_borg_repo`, `ssh_public_key`, router address.
+- `roles/pki/defaults/main.yml`: `pki_cert_hosts` and `pki_extra_sans` if you add a host or a hostname.
 
-### 3) Deploy Homelab
-- The whole homelab can be deployed with one simple command. Just run this and wait for it to finish: `ansible-playbook deploy-homelab.yml`
+### 3) Secrets
+Create the vault password file named in `ansible.cfg` and `group_vars/all/secrets.yml` (`ansible-vault create group_vars/all/secrets.yml`). The roles reference these vault variables:
 
-### 4) Post-Deploy Manual Steps
-- Create the read-only Proxmox token for `pve_exporter` and add it to the vault (see observability.md, "Proxmox exporter token"). Until then the exporter uses the root password.
+| Area | Variables |
+|---|---|
+| Proxmox / VMs | `proxmox_servers.proxmox_password`, and a per-VM dict named after each host with `ansible_password` (cloud-init password) |
+| PostgreSQL | `postgres_password`, `postgres_dbs` (map of database → user/password: authelia, bazarr, crowdsec, grafana, prowlarr, radarr, resume, seerr, sonarr, vaultwarden) |
+| Proxy | `namecheap_api_user`, `namecheap_api_key`, `authelia_user_password`, `crowdsec_remote_api_login`, `crowdsec_remote_api_password`, `crowdsec_opnsense_machine_password`, `crowdsec_opnsense_bouncer_key`, `smtp_relay_password`, `resend_api_key`, plus whatever `roles/proxy/templates/authelia/secrets/*.j2` reference |
+| Media | `radarr_*`, `sonarr_*`, `prowlarr_*` (api/master keys), `bazarr_*`, `sabnzbd_*`, `tautulli_*`, `seerr_*`, `plex_api_key`, `tmdb_api_key`, `deluge_auth`, `deluge_pwd_salt`, `deluge_pwd_sha1`, `deluge_wireguard_private_key`, `news_demon_username`, `news_demon_password` |
+| Other apps | `ocis_admin_password`, `ocis_jwt_secret`, `collabora_password`, `collaboration_wopi_secret`, `resume_auth_secret`, `resume_encryption_secret`, `searxng_secret_key`, `searxng_metrics_password` |
+| Monitoring | `grafana_password`, `grafana_secret_key`, `loki_push_password`, optional `pve_exporter_user` / `pve_exporter_token_name` / `pve_exporter_token_value` |
+| Backups | `borg_passphrase`, `opnsense_backup_api_key`, `opnsense_backup_api_secret` |
+| Router | `opnsense_api_key`, `opnsense_api_secret` |
+| PKI (optional) | `pki_ca_passphrase` to encrypt the CA key |
+
+Put the backup key pair in `roles/backup/files/id_rsa{,.pub}` (the private key is gitignored).
+
+### 4) Deploy
+```bash
+ansible-playbook deploy-homelab.yml
+```
+It creates the local CA in `pki/` (back this up), installs CA-signed API certs on Proxmox, forms the cluster, builds a Debian 13 UEFI template on each node, clones and starts the VMs, waits for SSH, issues host certs, and runs every service play. The firewall and SSH hardening come last, so a lockout can't stop services from being configured.
+
+The run is safe to repeat. Only VMs cloned in this run get cloud-init settings and have their old host keys removed from `known_hosts`.
+
+### 5) Router
+`ansible-playbook opnsense.yml` once the router's API users exist (see opnsense.md).
+
+### 6) Post-deploy manual steps
+- Create the read-only Proxmox token for `pve_exporter` and add it to the vault (observability.md, "Proxmox exporter token"). Until then the exporter uses the root password.
+- The in-app settings in backend-tls.md ("One-time manual steps"): download-client hostnames, Deluge SSL, nzb360, Plex certificate check.
+- Import `pki/ca.crt` on your own devices if you want to reach backends directly over HTTPS.
+- For a new repository: install the Renovate GitHub app on it. Toolchain automerge pushes straight to `main`, so `main` must not require pull requests (see operations.md, "Dependency updates").

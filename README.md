@@ -1,218 +1,245 @@
 # Homelab — Infrastructure as Code with Ansible
 
-A complete, reproducible **homelab** managed via **Ansible**, from hypervisors and VM lifecycle to system hardening, services, observability, and backups. This repo codifies the entire stack so it can be rebuilt and brought to a known-good state with a single playbook run.
+A complete, reproducible **homelab** managed via **Ansible**, from hypervisors and VM lifecycle to system hardening, services, internal TLS, observability, and backups. This repo codifies the entire stack so it can be rebuilt and brought to a known-good state with a single playbook run.
 
 ---
 
 ## Highlights
 
-- **End-to-end automation**: Hypervisor prep, VM provisioning from a Debian cloud-init template, per-host configuration, and service rollout.
-- **Modular roles**: Concise roles for platform, data, access, apps, monitoring, and backups.
-- **Secure by default**: Key-based SSH, password logins disabled, sensitive values kept out of the repo.
-- **Observability first**: Metrics, logs, and exporters deployed automatically across the environment.
-- **Safe to re-apply**: Idempotent playbooks (with the exception of `deploy-homelab.yml`); re-runs converge systems to the desired state.
+- **End-to-end automation**: Proxmox prep and clustering, VM provisioning from a Debian 13 cloud-init template, per-host configuration, and service rollout.
+- **Encrypted inside the LAN too**: a local CA (`roles/pki`) issues a cert to every backend, so Traefik → service, clients → PostgreSQL, Alloy → Loki and router → CrowdSec all use verified TLS.
+- **Defense in depth**: CrowdSec at the router and at Traefik, Authelia 2FA in front of most apps, an nftables host firewall on every host, key-only SSH, and automatic security updates.
+- **Observability first**: metrics and logs from every host, container, the database, Proxmox and the router land in Prometheus and Loki on the monitor VM.
+- **Safe to re-apply**: every playbook, `deploy-homelab.yml` included, converges an existing environment without rebuilding it. Stacks restart only when their config changes.
+- **Kept current**: Watchtower updates images within their tags, Renovate opens PRs for new majors and automerges toolchain bumps on Sundays, and CI lints every push.
 
 ---
 
-## Architecture Diagram
+## Architecture
 
-The current Proxmox environment has two hosts: `virt1` and `virt2`.
+Two Proxmox hosts, `virt1` and `virt2`, joined in the cluster `hopknet`. The OPNsense router is a VM on `virt1`. Addresses, VMIDs and sizes come from the `hosts` inventory.
 
-<p align="center">
-  <img src="docs/architecture.png" alt="Homelab Architecture" />
-</p>
+```mermaid
+%%{init: {
+  "theme": "forest",
+  "flowchart": {
+    "htmlLabels": true,
+    "padding": 15,
+    "rankSpacing": 40,
+    "nodeSpacing": 55,
+    "wrappingWidth": 400
+  },
+  "layout": "elk"
+}}%%
+flowchart LR
+
+%% ===================== Outside =====================
+WAN["🌐 <b>WAN / Internet</b><br/>80/443 forwarded to proxy only"]
+style WAN fill:#d9ebff,stroke:#004c99,stroke-width:2px
+
+WG["🔒 <b>WireGuard VPN</b><br/>10.0.4.0/24"]
+style WG fill:#e6e6ff,stroke:#333399,stroke-width:2px
+
+%% ===================== Flat LAN =====================
+subgraph LAN["Flat LAN: one L2 segment, no VLANs. The subnets are IP aliases on the OPNsense LAN interface."]
+  SUB_SRV["🟦 <b>Servers</b><br/>10.0.1.0/24"]
+  SUB_LAN["🟪 <b>Clients</b><br/>10.0.2.0/24<br/>desktop 10.0.2.1 • phone 10.0.2.2"]
+  SUB_IOT["🟩 <b>IoT</b><br/>10.0.3.0/24"]
+  AP["📶 <b>TP-Link (AP mode)</b><br/>10.0.2.253"]
+end
+style LAN fill:#fafafa,stroke:#666,stroke-width:1px
+style SUB_SRV fill:#e6f3ff,stroke:#004c99,stroke-width:2px
+style SUB_LAN fill:#f4ebff,stroke:#663399,stroke-width:2px
+style SUB_IOT fill:#e6ffe6,stroke:#1f7a1f,stroke-width:2px
+style AP fill:#fff6dd,stroke:#cc9900,stroke-width:2px
+
+%% ===================== Proxmox cluster "hopknet" =====================
+subgraph VIRT1["🟧 virt1 • 10.0.1.1 • Proxmox (cluster hopknet)"]
+  OPN["🛡️ <b>OPNsense</b><br/>VMID 101 • 10.0.1.254 / 10.0.2.254<br/>2 Cores • 4GB RAM • 20GB Disk<br/>Suricata IPS • Unbound (DoT to Quad9) • WireGuard<br/>CrowdSec agent + firewall bouncer"]
+  V1_PROXY["🖥️ <b>proxy</b><br/>VMID 102 • 10.0.1.11<br/>2 Cores • 2GB RAM • 30GB Disk<br/>Docker - Traefik, Authelia, CrowdSec LAPI, Redis,<br/>maddy SMTP relay, traefik-certs-dumper"]
+  V1_BACKUP["💾 <b>backup</b><br/>VMID 103 • 10.0.1.12<br/>2 Cores • 2GB RAM • 100GB Disk<br/>Bare Metal - borg, borgmatic (pulls via rsync)"]
+end
+style VIRT1 fill:#fff4e8,stroke:#d97a00,stroke-width:2px
+style OPN fill:#ffe9db,stroke:#cc5200,stroke-width:2px
+
+subgraph VIRT2["🟥 virt2 • 10.0.1.2 • Proxmox"]
+  V2_MEDIA1["🎬 <b>media1</b><br/>VMID 201 • 10.0.1.21<br/>4 Cores • 16GB RAM • 7TB Disk • iGPU passthrough<br/>Docker - Plex, Radarr, Sonarr, Prowlarr, Bazarr, Seerr,<br/>Tautulli, SABnzbd, DelugeVPN, nginx TLS sidecar"]
+  V2_DB1["🗄️ <b>db1</b><br/>VMID 202 • 10.0.1.22<br/>4 Cores • 8GB RAM • 100GB Disk<br/>Bare Metal - PostgreSQL (TLS only), postgres_exporter"]
+  V2_OWNCLOUD["☁️ <b>owncloud</b><br/>VMID 203 • 10.0.1.23<br/>2 Cores • 4GB RAM • 1TB Disk<br/>Docker - oCIS, oCIS collaboration, Collabora"]
+  V2_SEARCH["🔎 <b>search</b><br/>VMID 204 • 10.0.1.24<br/>2 Cores • 2GB RAM • 30GB Disk<br/>Docker - SearXNG, Valkey"]
+  V2_MON["📊 <b>monitor</b><br/>VMID 205 • 10.0.1.25<br/>2 Cores • 8GB RAM • 100GB Disk<br/>Docker - Grafana, Prometheus, Loki, Loki gateway,<br/>Alloy (syslog in), pve_exporter, Redis, Watchtower"]
+  V2_VW["🔐 <b>vaultwarden</b><br/>VMID 206 • 10.0.1.26<br/>1 Core • 1GB RAM • 20GB Disk<br/>Docker - Vaultwarden"]
+  V2_BUDGET["💸 <b>budget</b><br/>VMID 207 • 10.0.1.27<br/>1 Core • 2GB RAM • 20GB Disk<br/>Docker - Actual Budget"]
+  V2_RESUME["📄 <b>resume</b><br/>VMID 208 • 10.0.1.28<br/>2 Cores • 2GB RAM • 30GB Disk • host CPU<br/>Docker - Reactive Resume, nginx TLS sidecar"]
+end
+style VIRT2 fill:#ffeaea,stroke:#cc0000,stroke-width:2px
+
+%% ===================== Links =====================
+WAN <--> |enp2s0f0| OPN
+WG <--> |wg0| OPN
+OPN <--> |"LAN (vmbr0 / enp0s31f6)"| LAN
+AP --- SUB_LAN
+AP --- SUB_IOT
+SUB_SRV --> |enp0s31f6| VIRT1
+SUB_SRV --> |enp3s0| VIRT2
+
+%% ===================== Global Services =====================
+LEGEND["🌎 <b>On every host</b> (except OPNsense)<br/>nftables host firewall • unattended security upgrades<br/>local-CA trust • key-only SSH • node_exporter<br/><br/><b>Proxmox hosts</b>: smartctl_exporter, rsyslog, CA-signed pveproxy cert<br/><b>VMs</b>: qemu-guest-agent, msmtp → maddy relay<br/><b>Docker hosts</b>: cAdvisor (bare metal)<br/>Alloy + Watchtower (Docker; monitor runs its own)<br/><b>Non-Docker hosts</b> (db1, backup, virt1, virt2): rsyslog → monitor"]
+style LEGEND fill:#fffbe6,stroke:#b38f00,stroke-width:1px
+```
+
+### Request flow
+
+Only 80/443 are forwarded from the WAN, both to Traefik on the proxy VM. Every hop after Traefik is HTTPS with a local-CA cert that Traefik verifies.
+
+```mermaid
+flowchart LR
+  user(["Browser / app"]) -->|"80/443"| opn["OPNsense<br/>CrowdSec firewall bouncer<br/>Suricata IPS"]
+  opn -->|"port forward"| traefik["Traefik (proxy VM)<br/>Let's Encrypt *.hopk.net<br/>(Namecheap DNS-01)"]
+  traefik --> cs{"CrowdSec bouncer plugin"}
+  cs -->|"chain-authelia routers"| authelia["Authelia<br/>forwardAuth, 2FA"]
+  cs -->|"plex, request, oc, office"| direct(("no SSO"))
+  authelia --> backends
+  direct --> backends
+  subgraph backends["Backends over HTTPS (local CA)"]
+    media["media1<br/>Plex, *arr, SABnzbd,<br/>Deluge, Tautulli, Seerr"]
+    vw["vaultwarden"]
+    budget["budget (Actual)"]
+    oc["owncloud<br/>oCIS + Collabora"]
+    resume["resume"]
+    search["search (SearXNG)"]
+    grafana["monitor (Grafana)"]
+    pve["virt1 Proxmox UI"]
+  end
+  backends -.->|"TLS verify-full"| db[("db1 PostgreSQL")]
+  authelia -.->|"TLS verify-full"| db
+  cs -.->|"HTTPS :8080"| lapi["CrowdSec LAPI"]
+  opn -.->|"HTTPS :8080"| lapi
+```
+
+Authelia's default policy is `deny`. Most hosts need the `admin` group with two-factor; API paths that apps and mobile clients call (`/api`, Vaultwarden's sync endpoints and similar) are bypassed, and `resume` and `search` are open from inside `10.0.0.0/8`. See [docs/security.md](docs/security.md) and [docs/backend-tls.md](docs/backend-tls.md).
 
 ---
 
-## Repository Layout (top level)
+## Repository Layout
 
 ```
-ansible.cfg                # Defaults: inventory, vault file, collections path, SSH tuning
-hosts                      # Inventory: hypervisors + VM groups (services are applied by group)
-deploy-homelab.yml         # Full bootstrap: hypervisors → VMs → services → hardening
-homelab-services.yml       # Reconfigure services, restart stacks, re-apply hardening
-services.yml               # Service plays shared by the three playbooks above (imported, not run directly)
-update-services.yml        # As above + OS/package updates
-docs/                      # Supporting documentation
-roles/                     # Modular roles (platform, apps, monitoring, backups, etc.)
-templates/                 # Shared Jinja templates (e.g., rsyslog)
-vars/                      # Non-secret variables
+ansible.cfg                # Inventory, vault password file, collections path, YubiKey SSH key, ControlPersist
+hosts                      # Inventory: hypervisors, VM groups (with VMID/CPU/RAM/disk), opnsense router
+group_vars/all/            # config_vars.yml (non-secret) + secrets.yml (vaulted, not committed)
+deploy-homelab.yml         # Full bootstrap: CA → Proxmox repos/cluster/template/VMs → host certs → services.yml
+homelab-services.yml       # Re-apply: prelude.yml + services.yml
+update-services.yml        # prelude.yml + apt upgrade + services.yml (re-pull images) + serial hypervisor reboots
+prelude.yml                # SSH pre-warm (YubiKey touches) and local CA/host certs; imported, not run directly
+services.yml               # Every service play, tagged per service; imported, not run directly
+opnsense.yml               # OPNsense router: syslog, CrowdSec, Unbound override, backup API rule
+templates/                 # Shared templates (rsyslog.conf.j2)
+roles/                     # One role per service or concern (see below)
+docs/                      # Supporting documentation and the architecture diagram
+renovate.json              # Renovate: image majors, Galaxy/pip/Actions grouping and automerge
+.github/workflows/lint.yml # yamllint + ansible-lint on every push and PR
+requirements.txt / .yml    # Pinned control-node tools and Galaxy collections
+.pre-commit-config.yaml    # yamllint + ansible-lint before each commit, using the venv
+.ansible-lint / .yamllint  # Lint settings
 ```
 
-> **Secrets:** `group_vars/all/secrets.yml` and a private SSH key used for backups are intentionally **not** committed.
-
----
-
-## What Gets Automated
-
-### 1) Hypervisors & VM Lifecycle
-- Configure hypervisors and form a **cluster** when multiple nodes exist.
-- Fetch and import a **Debian cloud-init image**, convert to a **template**, and clone **VMs** from it.
-- Reconfigure VM hardware (CPU model, disk sizing, special device access/acceleration for specific workloads).
-- Start VMs and wait for **SSH** to be reachable.
-
-### 2) Base System & Platform
-- Install core packages, enable the **guest agent**, and ensure system services are running.
-- Install and configure the **container runtime** and compose tooling.
-- Deploy a lightweight **observability agent** and a **container metrics exporter** on hosts that run containers.
-
-### 3) Network Edge & Access Control
-- Deploy a **reverse proxy** with dynamic/static config.
-- Configure an **identity-aware access gateway** (MFA/SSO, user directory, policies).
-- Integrate a **security/bouncer** component; obtain and inject API credentials during provisioning.
-
-### 4) Data & Core Services
-- Install and configure a **relational database** server.
-- Create databases/users from variables; enable an associated **exporter** for metrics.
-- Roll out a set of **application stacks** via per-host compose files and templated configs (kept general by design).
-
-### 5) Observability & Logging
-- Centralize **metrics and logs**: deploy collectors, a time-series DB, log store, and UI.
-- Install host-level **exporters** on hypervisors (including device/SMART telemetry).
-- Configure **rsyslog** on non-container hosts to forward to the monitoring node.
-
-### 6) Backups
-- Install snapshot-based, deduplicating **backup tooling** and generate the backup configuration.
-- Create/enable a **systemd service + timer** to schedule backups.
-- Distribute a **public key** to VMs and register it with the offsite storage endpoint.
-
-### 7) Hardening
-- Enforce **key-only SSH** and disallow password authentication (including root).
-- Ensure file ownerships/permissions and service unit overrides align with least privilege.
+> **Not committed:** `group_vars/all/secrets.yml`, `.ansible_vault_pass.txt`, the backup SSH private key (`roles/backup/files/id_rsa`), and `pki/` (the local CA and every issued key). Back up `pki/` and the vault password; losing `pki/` means re-issuing every cert.
 
 ---
 
 ## Playbooks
 
-- **`deploy-homelab.yml`**  
-  Full bootstrap: hypervisors → cluster (if >1) → image import → VM creation/config → exporters → service roles → rsyslog → backup key distribution → compose up → SSH hardening.
+```mermaid
+flowchart TD
+  deploy["deploy-homelab.yml"] --> d1["CA + Proxmox API certs"] --> d2["Proxmox repos, packages, cluster"] --> d3["Debian 13 template, clone + size + start VMs"] --> d4["Host certs on VMs"] --> svc
+  hs["homelab-services.yml"] --> prelude
+  us["update-services.yml"] --> prelude2["prelude.yml"] --> pkgs["apt upgrade all hosts"] --> svc2["services.yml<br/>(compose_pull=always)"] --> reboot["Reboot virt2, then virt1"]
+  prelude["prelude.yml<br/>SSH pre-warm, CA + host certs"] --> svc
+  svc["services.yml"]
+  svc2 -.-> svc
+  svc --> s1["exporters on hypervisors"] --> s2["db"] --> s3["media, proxy, vaultwarden, backup,<br/>owncloud, budget, resume, search, monitor"] --> s4["rsyslog, unattended upgrades + mail relay,<br/>backup keys"] --> s5["compose up (all docker hosts)"] --> s6["firewall"] --> s7["SSH hardening"]
+```
 
-- **`homelab-services.yml`**  
-  Operational re-apply: warm SSH connections (for hardware tokens), gracefully stop running containers, re-apply roles for all service groups, rsyslog config, backup key checks, and bring stacks up.
+- **`deploy-homelab.yml`**: full bootstrap. Creates the local CA and Proxmox API certs, switches Proxmox to the no-subscription repos, upgrades it, forms the cluster when there is more than one node, imports the Debian 13 cloud image as a UEFI/q35 template on each node, clones and configures the VMs, then runs `services.yml`. Re-running it is safe: existing VMs are not re-cloned and keep their SSH host keys (pass `-e deploy_reconfigure_existing_vms=true` to re-apply cloud-init settings on purpose).
+- **`homelab-services.yml`**: re-applies every service. Containers are not stopped; compose only recreates what changed, and a changed config restarts its stack once through the `Restart compose stack` handler.
+- **`update-services.yml`**: the same, plus `apt` upgrades on every host first, re-pulled images, and a reboot of each hypervisor in turn (virt1 last, it hosts the router). Skip the reboot with `-e reboot=false`.
+- **`opnsense.yml`**: configures the router over its API and SSH. Run it after `--tags proxy` (see [docs/opnsense.md](docs/opnsense.md)).
 
-- **`update-services.yml`**  
-  Operational update: same as above **plus** OS/package updates.
-
-> Use `--limit <host|group>` to scope runs.
+Each service play is tagged (`db`, `media`, `proxy`, ...), so `--tags` and `--limit` scope a run. See [docs/operations.md](docs/operations.md).
 
 ---
 
-## Roles (overview)
+## Roles
 
-- **`vm`** — Base OS agents and essentials (e.g., guest agent).
-- **`docker`** — Container runtime install, group membership, compose project for the observability agent, container metrics exporter.
-- **`proxy`** — Reverse proxy and identity/security components, DB initialization for security state, dynamic credentials injection.
-- **`db`** — Relational database server packages/config, DB/user provisioning from vars, metrics exporter.
-- **`monitor`** — Metrics/logs stack: directories, configs (templated), and compose.
-- **`backup`** — Backup tool install via isolated runtime, config render, systemd unit/timer, capability scoping for backup paths.
-- **`media`** — General content-management/automation stack with optional hardware acceleration; network module prerequisites.
-- **`owncloud`** — ownCloud Infinite Scale: persistent config/data, initialized admin account, Collabora WOPI integration, and compose.
-- **`search`** — Private search/metasearch stack: settings and compose.
-- **`vaultwarden`** — Personal secrets vault stack with compose.
-- **`budget`** — Personal finance stack: self-signed TLS for local use and compose.
+| Role | What it does |
+|---|---|
+| `vm` | Base packages (rsync, sqlite3, qemu-guest-agent) and node_exporter on every VM. |
+| `docker` | Docker CE, cAdvisor (port 8085), and the per-host Alloy + Watchtower stack; owns the `Restart compose stack` handler. |
+| `pki` | Local CA on the control node, host certs (plus `.pkcs8.key`, `.fullchain.crt`, `.pfx`) with auto-renewal, CA trust on every host, CA-signed pveproxy cert. |
+| `firewall` | nftables host firewall (own table, own systemd unit) with an SSH-checked automatic rollback. |
+| `unattended_upgrades` | Daily Debian security updates; VMs reboot at 04:00 when needed (not media1 or the hypervisors). |
+| `mail_relay` | msmtp as `sendmail` on VMs, relaying through maddy on the proxy. |
+| `db` | PostgreSQL (version pinned by `db_postgres_version`) with TLS-only LAN access, databases/roles from the vault, pgagent, postgres_exporter over the socket. |
+| `proxy` | Traefik, Authelia, CrowdSec LAPI (HTTPS) + Traefik bouncer plugin, Redis, maddy SMTP relay to Resend, logrotate; registers the router's CrowdSec agent and bouncer. |
+| `media` | Plex (iGPU), Radarr, Sonarr, Prowlarr, Bazarr, Seerr, Tautulli, SABnzbd, DelugeVPN (WireGuard), and an nginx TLS sidecar for Bazarr/Seerr. |
+| `owncloud` | ownCloud Infinite Scale with Collabora (WOPI), CSP and app registry. |
+| `vaultwarden` | Vaultwarden, serving TLS itself. |
+| `budget` | Actual Budget with a CA-signed cert. |
+| `resume` | Reactive Resume behind an nginx TLS sidecar. |
+| `search` | SearXNG (Granian TLS, metrics) with Valkey. |
+| `monitor` | Grafana, Prometheus, Loki behind an HTTPS/basic-auth push gateway, Alloy syslog receiver, pve_exporter, provisioned datasources and alerts, Watchtower. |
+| `backup` | borg + borgmatic (pipx), pull-based backups to a Hetzner Storage Box, pinned host keys, router `config.xml` pull, failure mail. |
+| `opnsense` | Router remote syslog, CrowdSec agent + bouncer against the proxy LAPI, Unbound host override, backup API firewall rule. |
+
+More detail: [docs/roles.md](docs/roles.md).
 
 ---
 
 ## Configuration
 
-- **Inventory (`hosts`)**: Hypervisors are listed with static addresses; VM hostnames are grouped by function.  
-  Service plays target groups/hosts such as: `media_servers`, `proxy`, `db_servers`, `backup`, `owncloud`, `budget`, `resume`, `search`, `monitor`, and a `docker` group.
-
-- **Variables (`group_vars/all/config_vars.yml`)**: Non-secret runtime settings (owner identity, allowlists, endpoints, etc.).  
-  **Secrets** live in a **redacted** file (`group_vars/all/secrets.yml`)
-
-- **Templates**: Jinja2 templates render service configs (including syslog, app configs, and compose files) with host/group vars.
+- **Inventory (`hosts`)**: groups `proxmox_servers`, `db_servers`, `media_servers`, `infrastructure` (backup, proxy, owncloud, monitor), `misc` (vaultwarden, budget, resume, search), plus `docker` (every host running containers), `vms` (everything Proxmox clones) and `opnsense`. Each VM sets its `proxmox_host`, `vmid`, CPU, RAM and disk; `deploy-homelab.yml` builds the VMs from these.
+- **Variables**: `group_vars/all/config_vars.yml` holds non-secret settings (owner, CrowdSec allowlist, gateway, borg repo, SSH public key, router address). `group_vars/all/secrets.yml` (Ansible Vault) holds passwords, API keys and the `postgres_dbs` map. Ansible loads both for every play.
+- **Router exclusion**: every play that targets `all` uses `all:!opnsense`; only the SSH pre-warm and `opnsense.yml` touch the router.
 
 ---
 
 ## Requirements
 
-- **Python 3.13+** on the control node. The toolchain is pinned in `requirements.txt` (ansible-core 2.22, ansible-lint and the rest of the dev tools) and installed into the repo's `.venv`, not system-wide.
-- **Collections** are pinned in `requirements.yml` and installed into `./.ansible/collections` (see `collections_path` in `ansible.cfg`):
-  `ansible.posix`, `community.crypto`, `community.docker`, `community.general`, `community.postgresql`, `community.proxmox`, `prometheus.prometheus`.
+- **Python 3.13+** on the control node. `requirements.txt` pins only the tools used directly (`ansible-core~=2.22.1`, `ansible-lint`, `pre-commit`); install them into the repo's `.venv`, not system-wide.
+- **Collections** are pinned in `requirements.yml` (Ansible 15.1.0 versions plus `prometheus.prometheus`) and installed into `./.ansible/collections` (`collections_path` in `ansible.cfg`): `ansible.posix`, `community.crypto`, `community.docker`, `community.general`, `community.postgresql`, `community.proxmox`, `prometheus.prometheus`.
+- **SSH** uses a YubiKey-backed key (`private_key_file` in `ansible.cfg`); each new connection needs a touch, which is why playbooks pre-warm connections and keep them for 2 hours.
+- Proxmox installed by hand (btrfs) and a working network. VMs are Debian 13 (trixie) from the cloud image.
 
-Install with:
 ```bash
 python3 -m venv --clear .venv
 .venv/bin/python -m pip install -r requirements.txt
-source .venv/bin/activate
+source .venv/bin/activate              # or: direnv allow
 ansible-galaxy collection install -r requirements.yml --force
+pre-commit install
 ```
-
-VMs are **Debian-based** (cloud-init image template).
 
 ---
 
 ## Typical Workflows
 
-**Bootstrap a new environment**
 ```bash
-ansible-playbook deploy-homelab.yml
+ansible-playbook deploy-homelab.yml                    # bootstrap (or converge) everything
+ansible-playbook homelab-services.yml                  # re-apply services, no OS updates
+ansible-playbook homelab-services.yml --tags monitor   # one service
+ansible-playbook update-services.yml                   # OS + image updates, reboot hypervisors
+ansible-playbook update-services.yml -e reboot=false   # same, no reboots
+ansible-playbook opnsense.yml                          # router integration
 ```
-
-**Reconfigure services (no OS updates)**
-```bash
-ansible-playbook homelab-services.yml
-```
-
-Scope to a subset:
-```bash
-ansible-playbook homelab-services.yml --limit monitor
-```
-
-**Update OS packages + services**
-```bash
-ansible-playbook update-services.yml
-```
-
----
-
-## Security & Secrets
-
-- Password SSH logins are disabled; use **keys** (hardware-backed keys work well here).
-- Keep secrets out of VCS. Store `group_vars/all/secrets.yml` with **Ansible Vault** (or your secret manager) and load at runtime.
-- Backup credentials/keys are distributed programmatically
-
----
-
-## Observability & Logging
-
-- Hypervisors: host metrics + device/SMART telemetry.
-- Container hosts: container metrics exporter and a local agent that ships logs/metrics.
-- A central node runs the metrics/logs stack; non-container hosts forward syslog there.
-
----
-
-## Backups
-
-- Backups run on a schedule via `systemd` timer and target an offsite repository.
-- Config is templated (sources, pruning, retention, health checks).
-- Public keys are installed on VMs and registered with the remote endpoint.
 
 ---
 
 ## Further Documentation
 
-- [Backups](docs/backups.md) — Usage of the borg + borgmatic backup server.
-- [Bootstrap](docs/bootstrap.md) — End-to-end provisioning of new hosts from hypervisor to hardened services.
-- [Observability](docs/observability.md) — Overview of metrics and logs collection across the homelab.
-- [Operations](docs/operations.md) — Common day to day management tasks and commands.
-- [Roles](docs/roles.md) — Overview of all Ansible roles and their purposes.
-- [Security](docs/security.md) — SSH hardening, secrets management, and service access controls.
-
----
-
-## Key Takeaways
-
-- **IaC discipline** across virtualization, OS, apps, access, observability, and backups.
-- **Modular Ansible** roles enable focused changes and easy expansion.
-- **Operational maturity**: clear separation between bootstrap, service re-apply, and update flows.
-- **Defense-in-depth**: identity-aware edge, explicit allowlists, least-privilege service units, and passwordless SSH.
-
----
-
-## Known Issues
-
-- Actual Budget's bank integration does not refresh properly.
-- media1 may fail to boot following an update. The solution is to switch to UEFI mode and add an EFI disk in Proxmox. This seems to be due to a combination of Legacy BIOS, GPT, and large disk size as the issue does not occur in other VMs.
-
+- [Bootstrap](docs/bootstrap.md): bringing a new environment online, and what to put in the vault.
+- [Operations](docs/operations.md): playbooks, tags, firewall, updates, mail, Postgres upgrade, tooling.
+- [Roles](docs/roles.md): every role, what it depends on, and what it installs.
+- [Security](docs/security.md): SSH, access control, TLS, firewall, secrets, and image policy.
+- [Backend TLS](docs/backend-tls.md): how each Traefik backend serves HTTPS, and the one-time manual steps.
+- [Observability](docs/observability.md): metrics and log pipelines, scrape targets, and the Proxmox exporter token.
+- [Backups](docs/backups.md): how borgmatic pulls and stores backups, and how to restore.
+- [OPNsense](docs/opnsense.md): what `opnsense.yml` manages, its API user and run order.

@@ -1,27 +1,71 @@
 # Roles Overview
 
-Modular Ansible roles keep configuration clear, testable, and reusable.
+One role per service or cross-cutting concern. Service roles pull in their base roles through `meta/main.yml` dependencies, so a play only names the service role.
 
 ---
 
-| Role        | Purpose                                                                                       |
-|-------------|-----------------------------------------------------------------------------------------------|
-| `vm`        | Base OS agents and essentials for new VMs.                                                    |
-| `pki`       | Local CA on the control node, host certs for internal HTTPS, CA trust on all hosts.           |
-| `docker`    | Container runtime install, group membership, container metrics exporter.                      |
-| `proxy`     | Reverse proxy, identity/security gateway, DB init for Crowdsec to issue API key to Traefik.   |
-| `db`        | Relational DB install/config; DB/user provisioning; metrics exporter.                         |
-| `monitor`   | Central metrics/logs stack: configs, storage, and UI.                                         |
-| `backup`    | Backup tooling, templated config, `systemd` unit/timer, key distribution.                     |
-| `media`     | Content management/automation stack (hardware accel enabled).                                 |
-| `owncloud` | ownCloud Infinite Scale with persistent storage, Collabora WOPI integration, and compose.        |
-| `search`    | Private search/metasearch stack.                                                              |
-| `vaultwarden`| Personal secrets vault stack.                                                                |
-| `budget`    | Finance management stack.                                           |
-| `firewall`  | nftables host firewall on every host except the router (trusted sources only, rollback-safe apply). |
+## Dependencies
 
-Each role typically includes:
-- **Meta** — Includes role info and dependency definitions
-- **Tasks** — idempotent install/config steps
-- **Templates** — Jinja2 configs using host/group vars
-- `opnsense`: router remote syslog, CrowdSec agent + bouncer on the proxy LAPI, backup API access (run with `opnsense.yml`; see opnsense.md).
+```mermaid
+flowchart LR
+  node_exporter["prometheus.prometheus<br/>node_exporter"]
+  vm --> node_exporter
+  db --> vm
+  backup --> vm
+  media --> vm & docker
+  proxy --> vm & docker
+  owncloud --> vm & docker
+  vaultwarden --> vm & docker
+  budget --> vm & docker
+  resume --> vm & docker
+  search --> vm & docker
+  monitor --> vm & docker
+  docker -.->|include_role| cadvisor["prometheus.prometheus<br/>cadvisor"]
+  db -.->|include_role| pgexp["prometheus.prometheus<br/>postgres_exporter"]
+  services["service roles"] -.->|"include_role pki<br/>tasks_from: install"| pki
+```
+
+`pki`, `firewall`, `unattended_upgrades`, `mail_relay` and `opnsense` have no dependencies and are applied by their own plays (`prelude.yml`, `services.yml`, `opnsense.yml`).
+
+---
+
+## Base and platform
+
+| Role | Applied to | What it does |
+|---|---|---|
+| `vm` | every VM (dependency) | rsync, sqlite3, qemu-guest-agent; node_exporter. |
+| `docker` | `docker` group (dependency) | Docker CE from Docker's apt repo, user in the `docker` group, cAdvisor on port 8085. On every docker host except monitor, an `alloy` compose project with Alloy (logs → Loki gateway) and Watchtower (email notifications through maddy). Owns the `Restart compose stack` and `Restart alloy stack` handlers that service roles notify. |
+| `pki` | all hosts except the router (`prelude.yml`, `deploy-homelab.yml`) | `ca.yml`: local CA in `pki/` on the control node. `issue.yml`: a cert per host in `pki_cert_hosts` with IP + name + `pki_extra_sans`, re-issued when SANs change or within 30 days of expiry, plus `.pkcs8.key`, `.fullchain.crt` and `.pfx`. `trust.yml`: CA in every host's trust store. `install.yml`: copies cert files into a service's directory. `proxmox.yml`: CA-signed pveproxy cert. |
+| `firewall` | all hosts except the router | nftables table `inet homelab_fw`, loaded by `homelab-firewall.service`, applied with a rollback timer (see operations.md). |
+| `unattended_upgrades` | all hosts except the router | Debian-Security only, daily; VMs reboot at 04:00 if needed (not media1, not hypervisors); mail on error. |
+| `mail_relay` | VMs | msmtp + msmtp-mta as `sendmail`, relaying to maddy on the proxy (`smtp.hopk.net:587`, STARTTLS, `relay@hopk.net`); root's mail goes to the owner. |
+
+## Data
+
+| Role | What it does |
+|---|---|
+| `db` | Versioned PostgreSQL packages (`db_postgres_version`, currently 15), local-CA server cert, `ssl = on` with TLS 1.2+, `pg_hba.conf` that only accepts LAN clients with `hostssl` (servers subnet and the desktop). Roles and databases from the vaulted `postgres_dbs` map, pgagent extension, and postgres_exporter as a password-less `pg_monitor` role over the Unix socket. Restarts only when config or certs change. |
+| `backup` | borgbackup + borgmatic via pipx, `config.yaml` from template, OPNsense API credentials, backup SSH key, `/etc/borgmatic/known_hosts` filled with each VM's real host key, upstream systemd service/timer with a write/capability override for `/backup`. See backups.md. |
+
+## Edge and access
+
+| Role | What it does |
+|---|---|
+| `proxy` | Traefik v3 (file provider `dyn.toml`, Let's Encrypt wildcard via Namecheap DNS-01, CrowdSec bouncer plugin, `serversTransport.rootCAs` = local CA), Authelia 4 (Postgres + Redis, CA in `certificates_directory`), CrowdSec with Postgres storage and an HTTPS LAPI on `:8080`, maddy on `:587` relaying to Resend with the Traefik wildcard cert (extracted by `traefik-certs-dumper`), host logrotate for Traefik/Authelia logs. A fresh proxy (no `crowdsec-state/traefik_bouncer.key`) wipes and recreates CrowdSec's state; otherwise state is kept. Registers the router's CrowdSec machine and bouncer. |
+| `opnsense` | Run by `opnsense.yml`. Unbound host override, firewall rule for the backup VM, remote syslog to Alloy, CrowdSec settings via the API; LAPI credentials, bouncer config and CA over SSH. See opnsense.md. |
+
+## Applications
+
+| Role | Host | What it does |
+|---|---|---|
+| `media` | media1 | Intel GPU drivers, compose stack (Plex, Radarr, Sonarr, Prowlarr, Bazarr, Seerr, Tautulli, SABnzbd, DelugeVPN over WireGuard), templated app configs with API keys and Postgres connection strings, native TLS for most apps and an nginx sidecar for Bazarr/Seerr, `iptable_mangle` for DelugeVPN. |
+| `owncloud` | owncloud | oCIS 9 + oCIS collaboration service + Collabora CODE (WOPI proof keys from a one-shot `alpine/openssl` init container), app registry and CSP, local-CA certs for oCIS and Collabora. |
+| `vaultwarden` | vaultwarden | Vaultwarden with Rocket TLS (full chain + PKCS#8 key), Postgres backend. |
+| `budget` | budget | Actual Budget serving the local-CA cert on 5006. |
+| `resume` | resume | Reactive Resume v6 (Postgres, SMTP via the relay) behind an nginx TLS sidecar on 3000. |
+| `search` | search | SearXNG (Granian TLS on 8080, metrics endpoint) with Valkey. |
+| `monitor` | monitor | Grafana (HTTPS, Postgres, Redis remote cache), Prometheus v3 (localhost only, 30 days / 10 GB), Loki 3 behind `loki-gateway`, Alloy (Docker logs + syslog on 1514), pve_exporter, provisioned datasources and the SearXNG alert, Watchtower. |
+
+---
+
+Each role keeps the usual layout: `meta/` (dependencies), `tasks/`, `templates/` and `files/`, `handlers/`, and `defaults/` for the tunables (`db_postgres_version`, `firewall_*`, `pki_*`, `unattended_upgrades_*`, `opnsense_*`).

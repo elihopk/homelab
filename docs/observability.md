@@ -4,16 +4,48 @@ Unified metrics and logs across hypervisors and service hosts, deployed by Ansib
 
 ---
 
+## Data flow
+
+```mermaid
+flowchart LR
+  subgraph monitor["monitor VM"]
+    prom["Prometheus"]
+    loki["Loki"]
+    gw["loki-gateway<br/>nginx :3100, HTTPS + basic auth"]
+    alloyM["Alloy<br/>syslog :1514, own Docker logs"]
+    pve["pve_exporter :9221"]
+    graf["Grafana :3000 (HTTPS)"]
+    gw --> loki
+    alloyM --> loki
+    graf --> prom
+    graf --> loki
+    prom --> pve
+  end
+  dockerHosts["Docker hosts<br/>Alloy (Docker + system logs)"] -->|"HTTPS push"| gw
+  nonDocker["virt1, virt2, db1, backup<br/>rsyslog"] -->|"TCP syslog RFC5424"| alloyM
+  opn["OPNsense"] -->|"TCP syslog RFC5424"| alloyM
+  prom -->|scrape| exporters["node_exporter :9100 (all hosts)<br/>cAdvisor :8085 (docker hosts)<br/>smartctl_exporter :9633 (hypervisors)<br/>postgres_exporter :9187 (db1)"]
+  prom -->|scrape| apps["Traefik :8082, CrowdSec :6060,<br/>Authelia :9959, SearXNG /metrics,<br/>Grafana, Loki"]
+  pve -->|"Proxmox API (CA-verified)"| proxmox["virt1 / virt2"]
+```
+
 ## Metrics
-- **Hypervisors**: System metrics + device/SMART telemetry.
-- **Container hosts**: Container‑level metrics via **cAdvisor**.
-- **Central node**: Time‑series storage, dashboards, and alerting with **Prometheus** and **Grafana**.
+- **Every host except the router**: node_exporter. **Hypervisors**: smartctl_exporter (SMART/device telemetry).
+- **Docker hosts**: cAdvisor (bare metal, port 8085) for container metrics.
+- **db1**: postgres_exporter, logging in over the Unix socket as a password-less `pg_monitor` role.
+- **Proxmox**: `pve_exporter` on monitor queries the cluster API (jobs `proxmox-nodes` and `proxmox-cluster`).
+- **Apps**: Traefik, CrowdSec, Authelia, Grafana, Loki and SearXNG (HTTPS, basic auth with `searxng_metrics_password`).
+- **Prometheus** keeps 30 days or 10 GB, whichever comes first.
 
 ## Logs
-- **Non‑container hosts** forward via **rsyslog** using a templated config.
-- **Container hosts** send logs using **Alloy**.
-- **OPNsense router** sends syslog (TCP/RFC5424) to Alloy on the monitor VM, labelled `service_name="opnsense"` (see opnsense.md).
-- **Central node** aggregates, stores, presents logs, and issues alerts with **Loki** and **Grafana**.
+- **Docker hosts** run Alloy in their `alloy` stack and push container and system logs to the Loki gateway over HTTPS.
+- **Non-Docker hosts** (virt1, virt2, db1, backup) forward syslog with rsyslog (`templates/rsyslog.conf.j2`) to Alloy on the monitor VM, TCP port 1514.
+- **OPNsense** sends syslog (TCP/RFC5424) to the same Alloy listener, labelled `service_name="opnsense"` (see opnsense.md).
+- **Loki** stores the logs; Grafana presents them.
+
+## Alerting and mail
+- Grafana alert rules are provisioned from `roles/monitor/templates/grafana/provisioning/alerting/` (currently: a SearXNG engine that keeps failing, checked hourly, fires after 2 hours).
+- Grafana sends mail through the maddy relay (`smtp.hopk.net:587`).
 
 ## Network exposure
 - **Prometheus** is published on `127.0.0.1:9090` only and runs without `--web.enable-lifecycle`, so nothing on the LAN can query it or shut it down. Grafana reaches it as `http://prometheus:9090`. For the UI: `ssh -L 9090:localhost:9090 mon@10.0.1.25`, then open `http://localhost:9090`.
@@ -23,9 +55,9 @@ Unified metrics and logs across hypervisors and service hosts, deployed by Ansib
 ---
 
 ## Deployment
-- `monitor` role: central metrics/logs stack (configs + compose).
-- Exporters installed on appropriate hosts (system and SMART).
-- `templates/rsyslog.conf.j2` applied to forwarders.
+- `monitor` role: Grafana, Prometheus, Loki, loki-gateway, Alloy, pve_exporter, Redis (Grafana remote cache) and Watchtower in one compose project; Grafana datasources and alerts are provisioned.
+- `vm` and `docker` roles install node_exporter and cAdvisor; the `exporters` play in `services.yml` installs node_exporter and smartctl_exporter on the hypervisors; `db` installs postgres_exporter.
+- The `rsyslog` play in `services.yml` applies `templates/rsyslog.conf.j2` to every non-Docker host except the router.
 
 ### Proxmox exporter token
 `pve_exporter` on the monitor VM reads the Proxmox API with a read-only token. If the vault has no token, it falls back to `root@pam` and the root password. Proxmox shows a token secret only once, when it is created, so Ansible can't put it in the vault for you. Create it by hand once per cluster, in a root shell on virt1:

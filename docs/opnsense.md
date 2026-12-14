@@ -10,7 +10,7 @@ The router (10.0.2.254, VM on virt1) is configured mostly by hand in the GUI. `o
 The router is in the inventory as group `opnsense` (user `ehopkins`). Every `hosts: all` play except the SSH pre-warm ping uses `all:!opnsense`, so apt, pki, rsyslog and sshd never touch it. Keep that exclusion on any new `all` play.
 
 ## Run order
-1. `ansible-playbook homelab-services.yml --tags proxy`: publishes the LAPI (now HTTPS) and registers the router's machine and bouncer. Until step 2 runs, the router still points at `http://` and can't reach the LAPI.
+1. `ansible-playbook homelab-services.yml --tags proxy`: publishes the HTTPS LAPI and registers the router's machine (`opnsense`) and bouncer (`opnsenseBouncer`) with the vault credentials. A fresh proxy wipes CrowdSec's database, so run this before step 2 after rebuilding the proxy.
 2. `ansible-playbook opnsense.yml`: needs YubiKey touches (SSH as `ehopkins`). sudo on the router is set to "No password" for `ehopkins` (a sudo password would need the TOTP code too), so no become password is used.
 3. `ansible-playbook homelab-services.yml --tags backup,monitor`
 

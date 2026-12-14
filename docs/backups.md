@@ -1,47 +1,65 @@
 # Backups
 
-Backups are fully automated using an Ansible-managed role that installs and configures deduplicating, encrypted backup tooling on the backup server.
+The `backup` VM pulls every host's state, then borgmatic stores it in an encrypted, deduplicated borg repository on a Hetzner Storage Box. No other host has credentials for the repository. There is no Proxmox Backup Server: borg plus an idempotent redeploy (`deploy-homelab.yml`) is the recovery plan.
 
 ---
 
-## Overview
-The setup includes:
+## How a run works
 
-- **Config templating**: Backup paths, repository location, pruning, and retention are all rendered from Jinja2 templates.
-- **Scheduled execution**: A `systemd` timer triggers backups at regular intervals.
-- **Secure key distribution**: A public key is pushed to target VMs for passwordless access during backup runs.
+```mermaid
+sequenceDiagram
+  participant T as borgmatic.timer (daily)
+  participant B as backup VM (borgmatic)
+  participant O as OPNsense API
+  participant V as VMs (sudo rsync)
+  participant P as db1 PostgreSQL
+  participant H as Hetzner Storage Box
+  T->>B: start borgmatic.service
+  B->>O: GET /api/core/backup/download/this (backup-api key)
+  O-->>B: config.xml → /backup/opnsense/
+  B->>V: sqlite3 .backup of Tautulli, Plex, SABnzbd, Actual DBs
+  B->>V: stop oCIS stack (owncloud)
+  V-->>B: rsync config_dest of media1, proxy, vaultwarden, budget, owncloud, resume, search, monitor → /backup/
+  B->>V: start oCIS stack
+  B->>P: pg_dump all databases (TLS verify-full)
+  B->>H: borg create /backup + DB dumps (repokey-blake2, ssh :23)
+  B->>H: prune (7 daily, 4 weekly, 6 monthly, 1 yearly)
+  B->>V: remove .bak copies, empty /backup
+  Note over B: on error: mail the owner, restart oCIS
+```
+
+- **Schedule**: the upstream `borgmatic.timer` (daily, `Persistent=true`, up to 10 minutes random delay).
+- **Sources**: `/backup` on the backup VM (the staging area filled by the hooks) plus every PostgreSQL database on db1. Media libraries, downloads, Plex transcode/cache, SearXNG cache and Redis data are excluded.
+- **Consistency**: SQLite databases are copied with `sqlite3 .backup` before the rsync and swapped in on the backup side; oCIS is stopped while its data is copied.
+- **Checks**: repository check every 2 weeks, archive check monthly (last 3 archives).
+- **Failure mail**: borgmatic's `after: error` hook mails the owner through msmtp and the maddy relay, and restarts oCIS if the run died while it was stopped.
+- **Host keys**: borgmatic's ssh and rsync use `/etc/borgmatic/known_hosts`, which the role fills with each VM's real ed25519 host key. The Storage Box key is accepted on first use.
+- **Access**: the backup VM's key is in each VM's `authorized_keys`, limited to the backup VM's IP, because it runs `sudo rsync`. The router config comes through the `backup-api` user, whose only privilege is *Diagnostics: Configuration History*, and a LAN rule managed by `opnsense.yml`.
 
 ---
 
-## How It Works
-1. **Install backup tool**: The backup role sets up the runtime environment and installs required binaries in an isolated context.
-2. **Configure backup**: Templates render a config file defining:
-   - Source directories
-   - Destination repository (offsite storage)
-   - Retention policy (daily/weekly/monthly pruning)
-3. **Enable scheduling**: A `systemd` service and timer are created to run backups automatically.
-4. **Router config**: Before each run, borgmatic pulls the OPNsense `config.xml` through the router API (`backup-api` key, limited to the config backup API) into `/backup/opnsense/`.
-5. **Distribute public key**: Ansible adds the backup server’s public key to each target VM’s `authorized_keys`.
+## What the role sets up
+1. Build dependencies, then borgbackup and borgmatic with pipx (for root and for the backup user); `/root/.local/bin` is added to sudo's `secure_path`.
+2. `/etc/borgmatic/config.yaml` from `roles/backup/templates/config.yaml.j2`, the OPNsense API credentials (`opnsense-api.curlrc`), the SSH key pair, and the pinned `known_hosts`.
+3. The upstream systemd service and timer, with a drop-in that keeps `ProtectSystem=full` but allows writes to `/backup` and adds the capabilities root needs there.
+
+The `backup_keys` play in `services.yml` adds the public key to every VM and to the Storage Box (`ssh-copy-id`).
 
 ---
 
-## Repository
-- Backups are pushed to an **offsite storage endpoint** (Hetzner Storage Box).
-- Access is secured using the backup server’s private key (not stored in the repo).
+## Restore (high level)
+1. Rebuild the hosts if needed (`ansible-playbook deploy-homelab.yml`), then stop all Docker stacks, including the `alloy` stacks.
+2. SSH into the backup VM.
+3. `sudo borgmatic list` to choose an archive.
+4. `sudo borgmatic extract --archive <name>`. The `after: extract` hook rsyncs each host's files back to its `config_dest` and restores borgmatic's own config.
+5. `sudo borgmatic restore --archive <name>` to restore the PostgreSQL databases.
+6. Start all Docker stacks and check each service.
 
----
-
-## Restore Procedure (high-level)
-1. Stop all Docker containers across all hosts.
-2. SSH into the backup server.
-3. Run `sudo borgmatic list` to get the list of all possible backups.
-4. Run `sudo borgmatic extract --archive <name of chosen backup>`. This will pull the backup from Hetzner and restore files to all servers.
-5. Run `sudo borgmatic restore --archive <name of chosen backup>`. This will pull the backup from Hetzner and restore all postgres databases.
-6. Start all Docker stacks (including alloy stacks) and verify functionality.
+The router config is in each archive under `backup/opnsense/config.xml`; restore it in the OPNsense GUI (opnsense.md).
 
 ---
 
 ## Maintenance
-- Monitor backup logs for errors or failed runs.
-- Periodically test a full restore.
-- Rotate keys and credentials periodically.
+- `systemctl status borgmatic.timer` and `journalctl -u borgmatic` on the backup VM.
+- Test a full restore periodically.
+- Back up the control node's `pki/` directory and vault password separately; they are not in borg.

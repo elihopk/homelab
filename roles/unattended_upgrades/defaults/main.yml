@@ -1,7 +1,8 @@
 # Reboot at 04:00 when an update needs it (kernel, libc, ...). VMs only: rebooting a
 # hypervisor takes its VMs down, so virt1/virt2 are rebooted by update-services.yml.
 # media1 is excluded while it is still on legacy BIOS (it may not boot after an update,
-# see README "Known Issues"); set this to true in its host vars once it is on UEFI.
+# see docs/operations.md, "Automatic Security Updates"); set this to true in its host vars
+# once it is on UEFI.
 unattended_upgrades_reboot: "{{ inventory_hostname in groups['vms'] and inventory_hostname not in groups['media_servers'] }}"
 unattended_upgrades_reboot_time: "04:00"
 

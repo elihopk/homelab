@@ -5,16 +5,17 @@ Secure defaults across SSH, services, and secret handling.
 ---
 
 ## SSH Hardening
-- Disable password authentication.
-- Restrict root login to key‑based (`PermitRootLogin prohibit-password`).
-- Restart `sshd` after applying changes.
+- Ansible logs in with a YubiKey-backed key (`private_key_file` in `ansible.cfg`); VMs get `ssh_public_key` through cloud-init.
+- Every host except the router gets `PasswordAuthentication no` and `PermitRootLogin prohibit-password` in `sshd_config` and in `/etc/ssh/sshd_config.d/00-hardening.conf` (also `KbdInteractiveAuthentication no`). The drop-in sorts first, so a cloud-init drop-in can't turn passwords back on. Each change is checked with `sshd -t` before `ssh` restarts.
+- The router is hardened by hand (key-only `ehopkins`, no root login); see opnsense.md.
 
 ---
 
 ## Access Control
-- Roles applied per group — only services confirmed to be necessary and secure are bypassed.
-- Identity/MFA is enforced via authelia traefik middleware.
-- Suspicious activity is detected by crowdsec and banned using a traefik plugin
+- **Edge**: the router forwards only 80/443, to Traefik. Its own CrowdSec agent and firewall bouncer drop banned IPs at the WAN, using decisions from the LAPI on the proxy (Traefik/Authelia logs, the community blocklist and the router's own logs).
+- **CrowdSec in Traefik**: every app router uses the bouncer plugin (`crowdsec` middleware). Local networks and a few fixed IPs are allowlisted (`crowdsec_allowlist`), and Actual Budget's sync traffic has its own whitelist parser (`roles/proxy/files/crowdsec/`).
+- **Authelia** (`chain-authelia` = https-redirect + crowdsec + Authelia forwardAuth) fronts Radarr, Sonarr, Prowlarr, Bazarr, Deluge, SABnzbd, Tautulli, Vaultwarden, Actual, Proxmox, Reactive Resume, SearXNG and Grafana. Default policy is `deny`; those hosts need group `admin` with two-factor. Bypasses: API paths used by apps and mobile clients (`/api` on the *arr apps, SABnzbd, Bazarr and Tautulli, Vaultwarden's client endpoints), `/ehopkins` on Resume, and Resume and SearXNG from `10.0.0.0/8`.
+- **No SSO**: Plex, Seerr (`request.hopk.net`), oCIS (`oc.hopk.net`) and Collabora (`office.hopk.net`) have their own logins and sit behind CrowdSec only.
 
 ---
 
@@ -31,8 +32,9 @@ Secure defaults across SSH, services, and secret handling.
 ---
 
 ## Secrets
-- `group_vars/all/secrets.yml` is **not** committed.
-- Store with **Ansible Vault** or an external secret manager.
+- `group_vars/all/secrets.yml` (Ansible Vault), `.ansible_vault_pass.txt`, `roles/backup/files/id_rsa` and `pki/` are gitignored and never leave the control node. bootstrap.md lists the vault variables the roles use.
+- CI lints with an empty placeholder `secrets.yml` and a dummy vault password.
+- Rendered files that hold secrets are `0600`/`0640` and owned by the user the service runs as (see below). The `.pfx` passphrase is generated once into `pki/pfx.pass`, not the vault.
   ```bash
   ansible-vault edit group_vars/all/secrets.yml
   ```
@@ -40,7 +42,7 @@ Secure defaults across SSH, services, and secret handling.
 ---
 
 ## Keys
-- Public keys distributed to VMs for backup operations.
+- The backup VM's key is added to every VM's `authorized_keys` with `from="<backup IP>"`, because borgmatic uses it for `sudo rsync`. The same public key is registered on the Hetzner Storage Box.
 - Rotate keys periodically; remove stale entries from `authorized_keys`.
 
 ---
@@ -51,7 +53,7 @@ Secure defaults across SSH, services, and secret handling.
 - Config files with secrets are `0640`/`0600` and owned by the user the container runs as (media apps: 1000:994, SearXNG: 977:977, Grafana: 472:472).
 
 ## Container images
-- Images use the publisher's major (or minor) tag where one exists, e.g. `traefik:v3`, `authelia/authelia:4`, `prom/prometheus:v3`. Watchtower pulls patch releases within that tag, and Renovate (`renovate.json`, once the Renovate GitHub app is enabled) opens a PR when a new major ships.
+- Images use the publisher's major (or minor) tag where one exists, e.g. `traefik:v3`, `authelia/authelia:4`, `prom/prometheus:v3`. Watchtower pulls patch releases within that tag, and Renovate (`renovate.json`) opens a PR when a new major ships.
 - Images whose publisher has no major tag (linuxserver apps, Plex, SearXNG, CrowdSec, Alloy, Grafana, Vaultwarden, Actual, Collabora, alpine/openssl) use `:latest`. Renovate can't track `:latest`, so Watchtower alone keeps these current.
 - nginx sidecars/gateways use `nginx:1-alpine` (the 1.x mainline line), not `stable-alpine`. maddy (`0.9`) publishes no major tag, so it sits on its newest minor tag; Renovate PRs the next one.
 - Watchtower runs on every docker host, including monitor (its own service in the monitor compose), and emails each update via the maddy relay.

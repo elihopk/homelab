@@ -21,6 +21,20 @@ ansible-playbook update-services.yml
 ansible-playbook update-services.yml -e reboot=false
 ```
 
+`update-services.yml` upgrades every apt package on all hosts except the router first (a docker-ce upgrade restarts the daemon, and the compose plays bring the stacks back), then runs the service plays with `compose_pull=always` so every image is re-pulled, then reboots the hypervisors one at a time, virt2 first and virt1 (the router's host) last.
+
+### Re-run the Bootstrap
+```bash
+ansible-playbook deploy-homelab.yml
+```
+Safe on a running environment: existing VMs are not re-cloned and keep their cloud-init settings and SSH host keys. `-e deploy_reconfigure_existing_vms=true` re-applies cloud-init, iGPU and CPU settings to existing VMs, which regenerates their host keys on the next boot.
+
+### Router
+```bash
+ansible-playbook opnsense.yml
+```
+See opnsense.md for the run order and the API users.
+
 ---
 
 ## Targeting Hosts/Groups
@@ -29,7 +43,9 @@ ansible-playbook homelab-services.yml --limit monitor
 ansible-playbook homelab-services.yml --tags proxy
 ```
 
-The service plays live once in `services.yml`, which `deploy-homelab.yml`, `homelab-services.yml` and `update-services.yml` all import. Each service play is tagged with its service name (`media`, `proxy`, `db`, `vaultwarden`, `backup`, `owncloud`, `budget`, `resume`, `search`, `monitor`) plus `exporters`, `rsyslog`, `updates`, `backup_keys`, `firewall`, `ssh`, `packages` and `reboot`. The SSH pre-warm and CA distribution (`prelude.yml`, imported by `homelab-services.yml` and `update-services.yml`) and the compose start plays always run.
+The service plays live once in `services.yml`, which `deploy-homelab.yml`, `homelab-services.yml` and `update-services.yml` all import. Each service play is tagged with its service name (`media`, `proxy`, `db`, `vaultwarden`, `backup`, `owncloud`, `budget`, `resume`, `search`, `monitor`) plus `exporters`, `rsyslog`, `updates`, `backup_keys`, `firewall` and `ssh`. `update-services.yml` adds `packages` and `reboot`, and the Proxmox plays in `deploy-homelab.yml` are tagged `deploy`. The SSH pre-warm and CA distribution (`prelude.yml`, imported by `homelab-services.yml` and `update-services.yml`) and the compose start play are tagged `always`, so they run with any `--tags`.
+
+Order inside `services.yml`: hypervisor exporters, `db` (its clients verify its TLS cert, so it goes first), the service roles, rsyslog, unattended upgrades + mail relay, backup keys, compose up, firewall, SSH hardening.
 
 ---
 
@@ -39,7 +55,7 @@ Runs no longer remove every container. Compose recreates containers whose compos
 ---
 
 ## Automatic Security Updates
-`unattended-upgrades` installs Debian security updates daily on every VM and both hypervisors (not the router). VMs reboot at 04:00 when an update needs it, except media1 while it is on legacy BIOS. The hypervisors never reboot on their own; `update-services.yml` reboots them one at a time. Failures are mailed to the owner through the maddy relay (VMs) or Proxmox's own postfix (hypervisors). Other repos (Docker, Proxmox) are still updated by `update-services.yml`.
+`unattended-upgrades` installs Debian security updates daily on every VM and both hypervisors (not the router). VMs reboot at 04:00 when an update needs it, except media1 while it is on legacy BIOS (with its large GPT disk it may fail to boot after an update; the fix is to switch it to UEFI with an EFI disk in Proxmox, then set `unattended_upgrades_reboot: true` in its host vars). New VMs are cloned from a UEFI template. The hypervisors never reboot on their own; `update-services.yml` reboots them one at a time. Failures are mailed to the owner through the maddy relay (VMs) or Proxmox's own postfix (hypervisors). Other repos (Docker, Proxmox) are still updated by `update-services.yml`.
 
 ---
 
@@ -78,8 +94,8 @@ carried over from bookworm, and trixie gets no security updates for `postgresql-
 `db_postgres_version` in `roles/db/defaults/main.yml` names the live cluster.
 
 1. Back up: run borgmatic (`sudo borgmatic --verbosity 1` on backup) and snapshot db1 in Proxmox.
-2. Stop every app that uses Postgres (media, proxy, vaultwarden, monitor, resume, budget
-   stacks: `docker compose stop` in each), so nothing writes during the upgrade.
+2. Stop every app that uses Postgres (media, proxy, vaultwarden, monitor and resume stacks:
+   `docker compose stop` in each), so nothing writes during the upgrade.
 3. On db1: `sudo apt install postgresql-17 postgresql-client-17`, then `pg_lsclusters`.
    If an empty `17 main` cluster exists (the metapackage creates one on port 5433), remove it:
    `sudo pg_dropcluster 17 main --stop`.
@@ -105,11 +121,11 @@ and set `db_postgres_version: 15` again.
 ---
 
 ## Adding a New Service Role
-1. Setup VM on desired Proxmox server. Be sure to **enable start on boot and qemu guest agent**.
-2. Create `roles/<service>` (tasks/templates/handlers). Be sure to assign necessary dependencies (usually vm and docker).
-3. Add/assign a host group in `hosts`.
-4. Add a play for the role to `services.yml` (with a tag; variables come from `group_vars/all/`); all playbooks pick it up.
-5. Test with `--limit <host>` and iterate.
+1. Add the host to `hosts` with `ansible_host`, `ansible_user`, `config_dest`, `proxmox_host`, `vmid`, CPU/RAM/disk, and to the `vms` group (and `docker` if it runs containers). Add a per-host `ansible_password` dict to the vault. `deploy-homelab.yml` clones, sizes and starts it, with autostart and the guest agent on.
+2. Create `roles/<service>` with `meta/main.yml` dependencies (usually `vm` and `docker`). Notify `Restart compose stack` from config tasks so changes restart the stack.
+3. If Traefik fronts it: add the host to `pki_cert_hosts` (and any names to `pki_extra_sans`) in `roles/pki/defaults/main.yml`, serve HTTPS with `include_role: pki, tasks_from: install` (natively or with an nginx `tls-sidecar`), and add the router/service to `roles/proxy/templates/traefik/dyn.toml.j2` plus an Authelia rule.
+4. Add a play for the role to `services.yml` with a tag; all playbooks pick it up. Add it to the borgmatic pull in `roles/backup/templates/config.yaml.j2` if it has state.
+5. Run `ansible-playbook deploy-homelab.yml` once for the VM, then iterate with `homelab-services.yml --tags <service> --limit <host>`.
 
 ---
 
@@ -119,6 +135,17 @@ Edit vaulted secrets safely:
 ansible-vault edit group_vars/all/secrets.yml
 ```
 Re‑run the affected plays.
+
+---
+
+## Outbound Mail
+Everything mails through maddy on the proxy (`smtp.hopk.net:587`, STARTTLS with the Let's Encrypt wildcard cert, login `relay@hopk.net` / vault `smtp_relay_password`). maddy relays to Resend (`smtp.resend.com:465`, vault `resend_api_key`). Senders: msmtp on every VM (cron, apt, unattended-upgrades, borgmatic failure mail), Watchtower, Authelia, Grafana and Reactive Resume. The hypervisors use Proxmox's own postfix instead.
+
+---
+
+## Dependency Updates
+- **Images**: Watchtower (every docker host, monitor included) pulls new images within each tag every 24 hours and emails what it updated. `update-services.yml` also re-pulls everything.
+- **Renovate** (`renovate.json`) runs before 6 AM on Sundays (America/New_York) and only offers releases at least 3 days old. It opens a PR for each new image major and the Traefik CrowdSec plugin. pip tools, Galaxy collections and the CI Python version form one "ansible toolchain" branch, and GitHub Actions another; their non-major updates merge themselves to `main` once Lint passes, with no PR. ansible-core minors and every major stay manual PRs. Branch automerge needs `main` to accept direct pushes from Renovate; if `main` ever requires PRs, switch to `automergeType: pr`.
 
 ---
 
