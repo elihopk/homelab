@@ -153,6 +153,8 @@
           Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin
           # Keep ProtectSystem=full but allow writes here
           ReadWritePaths=/backup
+          # Success timestamp for node_exporter's textfile collector (backup alert)
+          ReadWritePaths=/var/lib/node_exporter
           # Add back the capabilities needed for root to create/write under /backup (owned by bkp)
           CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_NET_RAW CAP_DAC_OVERRIDE CAP_FOWNER CAP_CHOWN
       notify:

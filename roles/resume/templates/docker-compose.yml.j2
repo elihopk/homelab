@@ -2,6 +2,9 @@ services:
   resume:
     image: amruthpillai/reactive-resume:v6
     container_name: resume
+    # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
+    extra_hosts:
+      - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     restart: unless-stopped
     # No host port: tls-sidecar serves it over HTTPS on 3000.
     expose:

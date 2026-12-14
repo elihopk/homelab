@@ -14,5 +14,12 @@ opnsense_crowdsec_lapi_url: "https://{{ hostvars['proxy'].ansible_host }}:8080/"
 # Local CA copied to the router so the agent and bouncer can verify the LAPI cert
 opnsense_crowdsec_ca_path: /usr/local/etc/crowdsec/homelab-ca.crt
 
-# Backup server pulls config.xml over the API (roles/backup)
-opnsense_backup_source: "{{ hostvars['backup'].ansible_host }}"
+# LAN hosts allowed to reach the router API on 443 (one pass rule each, before the
+# "block other LAN hosts" rule). Descriptions identify the rules; keep them stable.
+opnsense_api_clients:
+  # borgmatic pulls config.xml (roles/backup)
+  - source: "{{ hostvars['backup'].ansible_host }}"
+    description: "Ansible: backup server pulls router config (API)"
+  # opnsense-exporter on the monitor VM (roles/monitor)
+  - source: "{{ hostvars['monitor'].ansible_host }}"
+    description: "Ansible: monitor scrapes router metrics (API)"

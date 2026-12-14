@@ -1,14 +1,17 @@
 # Shared start of homelab-services.yml and update-services.yml: open every SSH
-# connection up front (one YubiKey touch each), then make sure the local CA and host
-# certificates are in place before any service play uses them.
+# connection up front (one YubiKey touch each, one host at a time), then make sure
+# the local CA and host certificates are in place before any service play uses them.
 
 - name: Pre-warm SSH connections
   hosts: all
   tags: always
   gather_facts: false
   tasks:
+    # One host at a time, so the YubiKey touch prompts come one after another
+    # instead of all at once.
     - name: Ping all hosts to trigger connection & YubiKey touch
       ansible.builtin.ping:
+      throttle: 1
 
 - name: Distribute Local CA and Host Certificates
   hosts: all:!opnsense

@@ -2,6 +2,9 @@ services:
   grafana:
     image: grafana/grafana-enterprise:latest
     container_name: grafana
+    # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
+    extra_hosts:
+      - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     restart: unless-stopped
     ports:
       - 3000:3000
@@ -35,6 +38,33 @@ services:
       - ./monitor/prometheus/config:/prometheus
       # Local CA, for scraping targets that serve TLS (Grafana, SearXNG).
       - /usr/local/share/ca-certificates/homelab-ca.crt:/etc/prometheus/homelab-ca.crt:ro
+  # OPNsense metrics via the router API (read-only `exporter` user, docs/opnsense.md).
+  # No host port: Prometheus scrapes it on the compose network.
+  opnsense-exporter:
+    image: ghcr.io/athennamind/opnsense-exporter:latest
+    container_name: opnsense-exporter
+    restart: unless-stopped
+    # The router's API cert (Let's Encrypt) is for its FQDN; resolve it to the LAN IP.
+    extra_hosts:
+      - "{{ opnsense_fqdn }}:{{ opnsense_host }}"
+    environment:
+      OPNSENSE_EXPORTER_OPS_API_KEY: "{{ opnsense_exporter_api_key }}"
+      OPNSENSE_EXPORTER_OPS_API_SECRET: "{{ opnsense_exporter_api_secret }}"
+    command:
+      - --opnsense.protocol=https
+      - --opnsense.address={{ opnsense_fqdn }}
+      - --exporter.instance-label=opnsense
+      - --web.listen-address=:8080
+      # Collectors whose privileges would let the key change config (Unbound, Kea,
+      # cron, firmware) or that aren't used here (OpenVPN, IPsec, CARP).
+      - --exporter.disable-unbound
+      - --exporter.disable-kea-dhcpv4
+      - --exporter.disable-kea-dhcpv6
+      - --exporter.disable-cron-table
+      - --exporter.disable-firmware
+      - --exporter.disable-openvpn
+      - --exporter.disable-ipsec
+      - --exporter.disable-carp
   loki:
     image: grafana/loki:3
     container_name: loki
@@ -103,6 +133,9 @@ services:
     # Monitor isn't in the docker role, so it gets its own Watchtower for :latest and major-tag updates.
     image: ghcr.io/nicholas-fedor/watchtower:1
     container_name: watchtower
+    # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
+    extra_hosts:
+      - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     environment:
       - PUID=1000
       - PGID=994
@@ -110,14 +143,11 @@ services:
       - WATCHTOWER_CLEANUP=true
       - WATCHTOWER_NO_STARTUP_MESSAGE=true
       # Update notifications go out through the maddy relay on the proxy VM
-      - WATCHTOWER_NOTIFICATIONS=email
+      # Shoutrrr URL (the WATCHTOWER_NOTIFICATION_EMAIL_* vars are deprecated). STARTTLS on 587 is
+      # required and the cert is verified (maddy serves the public *.hopk.net cert). The password is
+      # URL-encoded ('/' too, since it would end the userinfo) and '$' doubled for Compose.
       - WATCHTOWER_NOTIFICATIONS_HOSTNAME={{ inventory_hostname }}
-      - WATCHTOWER_NOTIFICATION_EMAIL_FROM=watchtower@hopk.net
-      - WATCHTOWER_NOTIFICATION_EMAIL_TO={{ owner_email }}
-      - WATCHTOWER_NOTIFICATION_EMAIL_SERVER=smtp.hopk.net
-      - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT=587
-      - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER=relay@hopk.net
-      - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD={{ smtp_relay_password | replace('$', '$$') }}
+      - "WATCHTOWER_NOTIFICATION_URL=smtp://relay%40hopk.net:{{ smtp_relay_password | urlencode | replace('/', '%2F') | replace('$', '$$') }}@smtp.hopk.net:587/?fromaddress=watchtower%40hopk.net&fromname=Watchtower&toaddresses={{ owner_email | urlencode }}&auth=Plain&encryption=ExplicitTLS&usestarttls=yes&requirestarttls=yes"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     restart: unless-stopped

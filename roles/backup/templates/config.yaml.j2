@@ -710,6 +710,17 @@ commands:
           - {{ ssh }} {{ at('budget') }} "sudo rm {{ hostvars['budget'].config_dest }}/server-files/account.bak.sqlite"
           - {{ ssh }} {{ at('budget') }} "sudo rm {{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.bak.sqlite"
 
+    # Dead man's switch: record each successful create for node_exporter's textfile
+    # collector. Grafana emails when it is older than 26h (alerting/backup.yml), which
+    # also catches a timer that stopped firing, where no error mail would be sent.
+    - after: everything
+      when:
+          - create
+      states:
+          - finish
+      run:
+          - 'printf ''# HELP borgmatic_last_success_timestamp_seconds Unix time of the last successful borgmatic create.\n# TYPE borgmatic_last_success_timestamp_seconds gauge\nborgmatic_last_success_timestamp_seconds %s\n'' "$(date +%s)" > /var/lib/node_exporter/borgmatic.prom.tmp && mv /var/lib/node_exporter/borgmatic.prom.tmp /var/lib/node_exporter/borgmatic.prom'
+
     # Don't leave ownCloud down if the backup fails between stop and start.
     - after: error
       run:

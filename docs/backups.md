@@ -61,5 +61,6 @@ The router config is in each archive under `backup/opnsense/config.xml`; restore
 
 ## Maintenance
 - `systemctl status borgmatic.timer` and `journalctl -u borgmatic` on the backup VM.
+- A failed run emails right away (`after: error` hook). Each successful run writes `borgmatic_last_success_timestamp_seconds` to `/var/lib/node_exporter/borgmatic.prom`; Grafana emails when it is more than 26 hours old (`alerting/backup.yml`), so a timer that stops firing is caught too.
 - Test a full restore periodically.
 - Back up the control node's `pki/` directory and vault password separately; they are not in borg.

@@ -50,7 +50,7 @@
         url: "{{ opnsense_api_url }}/api/firewall/filter/search_rule?rowCount=-1"
       register: opnsense_rules
 
-    - name: Allow Backup Server to Pull Router Config
+    - name: Allow LAN API Clients to Reach the Router API
       ansible.builtin.uri:
         url: "{{ opnsense_api_url }}/api/firewall/filter/add_rule"
         method: POST
@@ -64,15 +64,18 @@
             direction: in
             ipprotocol: inet
             protocol: TCP
-            source_net: "{{ opnsense_backup_source }}"
+            source_net: "{{ item.source }}"
             destination_net: "(self)"
             destination_port: "443"
             # just before "Block other LAN hosts from firewall GUI/SSH" (600)
             sequence: "599"
-            description: "Ansible: backup server pulls router config (API)"
+            description: "{{ item.description }}"
+      loop: "{{ opnsense_api_clients }}"
+      loop_control:
+        label: "{{ item.description }}"
       when: >-
         opnsense_rules.json.rows
-        | selectattr('description', 'equalto', 'Ansible: backup server pulls router config (API)')
+        | selectattr('description', 'equalto', item.description)
         | list | length == 0
       register: opnsense_rule_added
       changed_when: true

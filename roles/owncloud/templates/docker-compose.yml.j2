@@ -2,6 +2,9 @@ services:
   ocis:
     image: owncloud/ocis:9
     container_name: ocis
+    # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
+    extra_hosts:
+      - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
     command:

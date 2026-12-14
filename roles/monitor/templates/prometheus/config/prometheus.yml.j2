@@ -23,8 +23,15 @@ scrape_configs:
     label_limit: 100
     label_name_length_limit: 200
     label_value_length_limit: 512
+    # Loki itself on the compose network. Port 3100 on the host is the push-only
+    # HTTPS gateway (loki-gateway), which doesn't serve /metrics.
     static_configs:
-      - targets: ['{{ ansible_host }}:3100']
+      - targets: ['loki:3100']
+        labels:
+          instance: '{{ ansible_host }}:3100'
+  - job_name: 'opnsense'
+    static_configs:
+      - targets: ['opnsense-exporter:8080']
   - job_name: 'grafana'
     # Grafana serves HTTPS with the local-CA cert (roles/pki).
     scheme: https

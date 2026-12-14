@@ -2,6 +2,9 @@ services:
   bazarr:
     image: ghcr.io/linuxserver/bazarr:latest
     container_name: bazarr
+    # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
+    extra_hosts:
+      - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     environment:
       - PUID=1000
       - PGID=994
@@ -28,6 +31,9 @@ services:
   radarr:
     image: ghcr.io/linuxserver/radarr:latest
     container_name: radarr
+    # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
+    extra_hosts:
+      - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     user: "1000:994"
     environment:
       - PUID=1000
@@ -54,6 +60,9 @@ services:
   sonarr:
     image: ghcr.io/linuxserver/sonarr:latest
     container_name: sonarr
+    # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
+    extra_hosts:
+      - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     user: "1000:994"
     environment:
       - PUID=1000
@@ -105,6 +114,9 @@ services:
     restart: unless-stopped
   prowlarr:
     container_name: prowlarr
+    # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
+    extra_hosts:
+      - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     image: lscr.io/linuxserver/prowlarr:latest
     environment:
       - PUID=1000
@@ -161,6 +173,7 @@ services:
       - DB_SSL_CA_FILE=/certs/ca.crt
     extra_hosts:
       - "db1:{{ hostvars['db1'].ansible_host }}"
+      - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     healthcheck:
       test: wget --no-verbose --tries=1 --spider http://localhost:5055/api/v1/settings/public || exit 1
       start_period: 20s
@@ -177,6 +190,9 @@ services:
   tautulli:
     image: ghcr.io/linuxserver/tautulli:latest
     container_name: tautulli
+    # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
+    extra_hosts:
+      - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     environment:
       - PUID=1000
       - PGID=994
@@ -193,6 +209,9 @@ services:
   sabnzbd:
     image: lscr.io/linuxserver/sabnzbd:latest
     container_name: sabnzbd
+    # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
+    extra_hosts:
+      - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     restart: unless-stopped
     environment:
       - PUID=1000

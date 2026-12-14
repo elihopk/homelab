@@ -8,6 +8,12 @@ services:
       - PGID=994
       - TZ=America/New_York
       - DOMAIN=https://vw.hopk.net
+      # Lock down account creation: Eli's account already exists. These only apply while
+      # data/config.json does not set them (settings saved in the admin panel win over env).
+      - SIGNUPS_ALLOWED=false
+      - INVITATIONS_ALLOWED=false
+      - SHOW_PASSWORD_HINT=false
+      # No ADMIN_TOKEN on purpose: the /admin panel stays disabled.
       # HTTPS on container port 80 with the local-CA cert, for the Traefik -> Vaultwarden hop.
       - ROCKET_TLS={certs="/certs/{{ inventory_hostname }}.fullchain.crt",key="/certs/{{ inventory_hostname }}.pkcs8.key"}
       - DATABASE_URL=postgresql://vaultwarden:{{ postgres_dbs.vaultwarden.password }}@{{ hostvars['db1'].ansible_host }}:5432/vaultwarden?sslmode=verify-full&sslrootcert=/certs/ca.crt

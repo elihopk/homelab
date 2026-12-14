@@ -1,0 +1,53 @@
+# Backups: email when borgmatic hasn't finished a successful create for 26 hours.
+# borgmatic writes borgmatic_last_success_timestamp_seconds via node_exporter's textfile
+# collector on the backup VM (roles/backup). Failed runs already email from borgmatic;
+# this catches runs that never happen. Uses the contact point defined in searxng.yml.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: backup
+    folder: Homelab
+    interval: 10m
+    rules:
+      - uid: borgmatic-stale
+        title: No successful backup in 26 hours
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              # Hours since the last success. If the metric is missing entirely
+              # (backup VM or node_exporter down, or no success since this was
+              # deployed), it counts as stale only once it has been gone for 26h.
+              expr: >-
+                (time() - borgmatic_last_success_timestamp_seconds) / 3600
+                or on() (absent_over_time(borgmatic_last_success_timestamp_seconds[26h]) * 27)
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [26]
+        for: 0s
+        # No data = metric missing for less than 26h: not stale yet.
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: backup
+        annotations:
+{% raw %}
+          summary: "No successful borgmatic backup for over 26 hours ({{ $values.A }}h; 27 means no data from the backup VM for 26h)"
+{% endraw %}
+          description: "Check on backup: systemctl status borgmatic.timer; journalctl -u borgmatic"
+        notification_settings:
+          receiver: Homelab email (provisioned)

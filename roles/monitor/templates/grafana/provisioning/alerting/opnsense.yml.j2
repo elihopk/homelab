@@ -1,0 +1,84 @@
+# OPNsense: email when a gateway (the WAN uplink) is down or degraded for 5 minutes,
+# or when the exporter can't read the router API at all.
+# opnsense_gateways_status: 0 offline, 1 online, 2 unknown (monitoring off), 3 pending,
+# 4 packet loss, 5 latency, 6 forced offline. Online and unknown don't alert.
+# Uses the contact point defined in searxng.yml.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: opnsense
+    folder: Homelab
+    interval: 1m
+    rules:
+      - uid: opnsense-gateway-down
+        title: OPNsense gateway down or degraded
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: opnsense_gateways_status != 1 and opnsense_gateways_status != 2
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [-1]
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: opnsense
+        annotations:
+{% raw %}
+          summary: "OPNsense gateway {{ $labels.name }} is not online (status {{ $values.A }})"
+          description: "0 offline, 3 pending, 4 packet loss, 5 high latency, 6 forced offline. Check System > Gateways on the router."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+
+      - uid: opnsense-exporter-down
+        title: OPNsense metrics unavailable
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: up{job="opnsense"} == 0 or absent(opnsense_gateways_status)
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [-1]
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: opnsense
+        annotations:
+{% raw %}
+          summary: "No OPNsense gateway metrics for 15 minutes"
+          description: "The opnsense-exporter on monitor can't scrape the router API (container down, API key, privileges or router rule). Check: docker logs opnsense-exporter"
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)

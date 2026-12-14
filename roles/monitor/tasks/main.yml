@@ -70,23 +70,26 @@
       notify: Restart compose stack
 
     # Datasources are managed in the Grafana UI; only alert rules are provisioned.
-    # The alert rule needs the UID of the UI-managed Prometheus datasource
-    # (monitor_grafana_prometheus_uid); without it the rule is left out.
-    - name: Render SearXNG Alert Rule
+    # Alert rules need the UID of the UI-managed Prometheus datasource
+    # (monitor_grafana_prometheus_uid); without it they are left out.
+    # searxng.yml also defines the email contact point the other rules use.
+    - name: Render Grafana Alert Rules
       ansible.builtin.template:
-        src: "grafana/provisioning/alerting/searxng.yml.j2"
-        dest: "/home/{{ ansible_user }}/monitor/grafana/provisioning/alerting/searxng.yml"
+        src: "grafana/provisioning/alerting/{{ item }}.j2"
+        dest: "/home/{{ ansible_user }}/monitor/grafana/provisioning/alerting/{{ item }}"
         force: true
         mode: "0644"
         owner: 472
         group: 472
+      loop: "{{ monitor_grafana_alert_files }}"
       when: monitor_grafana_prometheus_uid | length > 0
       notify: Restart compose stack
 
-    - name: Remove SearXNG Alert Rule (No Prometheus UID Set)
+    - name: Remove Grafana Alert Rules (No Prometheus UID Set)
       ansible.builtin.file:
-        path: "/home/{{ ansible_user }}/monitor/grafana/provisioning/alerting/searxng.yml"
+        path: "/home/{{ ansible_user }}/monitor/grafana/provisioning/alerting/{{ item }}"
         state: absent
+      loop: "{{ monitor_grafana_alert_files }}"
       when: monitor_grafana_prometheus_uid | length == 0
       notify: Restart compose stack
 

@@ -40,7 +40,7 @@ flowchart LR
 ## Logs
 - **Docker hosts** run Alloy in their `alloy` stack and push container and system logs to the Loki gateway over HTTPS.
 - **Non-Docker hosts** (virt1, virt2, db1, backup) forward syslog with rsyslog (`templates/rsyslog.conf.j2`) to Alloy on the monitor VM, TCP port 1514.
-- **OPNsense** sends syslog (TCP/RFC5424) to the same Alloy listener, labelled `service_name="opnsense"` (see opnsense.md).
+- **OPNsense** sends syslog (TCP/RFC5424) to the same Alloy listener, labelled `service_name="opnsense"` (see opnsense.md). Its metrics (gateways, interfaces, firewall, services, WireGuard) come from `opnsense-exporter` on the monitor VM, Prometheus job `opnsense`.
 - **Loki** stores the logs; Grafana presents them.
 
 ## Alerting and mail
