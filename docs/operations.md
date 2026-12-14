@@ -88,30 +88,6 @@ play fails.
 
 ---
 
-## PostgreSQL Major Upgrade (15 -> 17)
-db1 runs Debian 13 (trixie). Its PostgreSQL is 17, but the live cluster is still the 15 one
-carried over from bookworm, and trixie gets no security updates for `postgresql-15`.
-`db_postgres_version` in `roles/db/defaults/main.yml` names the live cluster.
-
-1. Back up: run borgmatic (`sudo borgmatic --verbosity 1` on backup) and snapshot db1 in Proxmox.
-2. Stop every app that uses Postgres (media, proxy, vaultwarden, monitor and resume stacks:
-   `docker compose stop` in each), so nothing writes during the upgrade.
-3. On db1: `sudo apt install postgresql-17 postgresql-client-17`, then `pg_lsclusters`.
-   If an empty `17 main` cluster exists (the metapackage creates one on port 5433), remove it:
-   `sudo pg_dropcluster 17 main --stop`.
-4. Upgrade: `sudo pg_upgradecluster 15 main`. It creates `17/main` with the data on port 5432
-   and moves `15/main` to port 5433, stopped.
-5. Set `db_postgres_version: 17`, then run `ansible-playbook homelab-services.yml --tags db`
-   (renders the TLS, hba and tuning config into `/etc/postgresql/17/main`).
-6. Start the apps again and check their logs. Once all is well:
-   `sudo pg_dropcluster 15 main` and `sudo apt purge postgresql-15 postgresql-client-15`.
-
-Rollback before step 6: `sudo pg_dropcluster 17 main --stop`, move 15 back to 5432
-(`port` in `/etc/postgresql/15/main/postgresql.conf`), `sudo pg_ctlcluster 15 main start`,
-and set `db_postgres_version: 15` again.
-
----
-
 ## Backups
 - Check schedule: `systemctl status borgmatic.timer`
 - Failed runs email the owner (borgmatic `after: error` hook). Repository checks run every 2 weeks and archive checks monthly.
@@ -139,7 +115,7 @@ Re‑run the affected plays.
 ---
 
 ## Outbound Mail
-Everything mails through maddy on the proxy (`smtp.hopk.net:587`, STARTTLS with the Let's Encrypt wildcard cert, login `relay@hopk.net` / vault `smtp_relay_password`). maddy relays to Resend (`smtp.resend.com:465`, vault `resend_api_key`). Senders: msmtp on every VM (cron, apt, unattended-upgrades, borgmatic failure mail), Watchtower, Authelia, Grafana and Reactive Resume. The hypervisors use Proxmox's own postfix instead.
+Everything mails through maddy on the proxy (`smtp.hopk.net:587`, STARTTLS with the Let's Encrypt wildcard cert, login `relay@hopk.net` / vault `smtp_relay_password`). maddy relays to Resend (`smtp.resend.com:587` with STARTTLS, user `resend`, vault `resend_api_key`). Senders: msmtp on every VM (cron, apt, unattended-upgrades, borgmatic failure mail), Watchtower, Authelia, Grafana and Reactive Resume. The hypervisors use Proxmox's own postfix instead.
 
 ---
 

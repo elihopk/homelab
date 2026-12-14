@@ -14,7 +14,8 @@
         state: present
 
     # Debian's pgagent ships its extension files for the distro's PostgreSQL (17 on trixie).
-    # Copy them into the live cluster's version while that differs (see db_postgres_version).
+    # If db_postgres_version ever differs from that, copy them into the live cluster's
+    # version. While both are 17 this copies nothing.
     - name: List pgagent Package Files
       ansible.builtin.command: dpkg-query -L pgagent
       register: db_pgagent_package_files

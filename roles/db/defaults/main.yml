@@ -1,8 +1,7 @@
 # Major version of the live cluster (/etc/postgresql/<version>/main).
-# db1 runs Debian 13 (trixie), whose own PostgreSQL is 17. The data is still in the 15 cluster
-# carried over from bookworm, and trixie ships no security updates for postgresql-15.
-# Upgrade with the runbook in docs/operations.md ("PostgreSQL Major Upgrade"), then set this to 17.
-db_postgres_version: 15
+# db1 runs Debian 13 (trixie), whose own PostgreSQL is 17. Change this only together with a
+# pg_upgradecluster to the new major on db1.
+db_postgres_version: 17
 
 # Database role and OS user that postgres_exporter runs as (peer auth over the socket).
 db_exporter_role: postgres-exp

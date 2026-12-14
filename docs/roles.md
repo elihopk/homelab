@@ -44,7 +44,7 @@ flowchart LR
 
 | Role | What it does |
 |---|---|
-| `db` | Versioned PostgreSQL packages (`db_postgres_version`, currently 15), local-CA server cert, `ssl = on` with TLS 1.2+, `pg_hba.conf` that only accepts LAN clients with `hostssl` (servers subnet and the desktop). Roles and databases from the vaulted `postgres_dbs` map, pgagent extension, and postgres_exporter as a password-less `pg_monitor` role over the Unix socket. Restarts only when config or certs change. |
+| `db` | Versioned PostgreSQL packages (`db_postgres_version`, currently 17), local-CA server cert, `ssl = on` with TLS 1.2+, `pg_hba.conf` that only accepts LAN clients with `hostssl` (servers subnet and the desktop). Roles and databases from the vaulted `postgres_dbs` map, pgagent extension, and postgres_exporter as a password-less `pg_monitor` role over the Unix socket. Restarts only when config or certs change. |
 | `backup` | borgbackup + borgmatic via pipx, `config.yaml` from template, OPNsense API credentials, backup SSH key, `/etc/borgmatic/known_hosts` filled with each VM's real host key, upstream systemd service/timer with a write/capability override for `/backup`. See backups.md. |
 
 ## Edge and access
