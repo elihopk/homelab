@@ -1,0 +1,18 @@
+# API is reached by hostname so the ACME certificate validates.
+# Unbound has a host override for opnsense_fqdn -> opnsense_host (managed below).
+opnsense_api_url: "https://{{ opnsense_fqdn }}"
+opnsense_validate_certs: true
+
+# Remote syslog -> Alloy on the monitor VM (loki.source.syslog, TCP, RFC5424)
+opnsense_syslog_host: "{{ hostvars['monitor'].ansible_host }}"
+opnsense_syslog_port: 1514
+opnsense_syslog_description: "Ansible: Loki via Alloy on monitor"
+
+# CrowdSec LAPI on the proxy VM (HTTPS on 8080, cert from the local CA in roles/pki)
+opnsense_crowdsec_lapi_url: "https://{{ hostvars['proxy'].ansible_host }}:8080/"
+
+# Local CA copied to the router so the agent and bouncer can verify the LAPI cert
+opnsense_crowdsec_ca_path: /usr/local/etc/crowdsec/homelab-ca.crt
+
+# Backup server pulls config.xml over the API (roles/backup)
+opnsense_backup_source: "{{ hostvars['backup'].ansible_host }}"

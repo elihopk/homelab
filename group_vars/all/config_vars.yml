@@ -12,3 +12,7 @@ deluge_wireguard_endpoint: "146.70.137.146:1443"
 backup_borg_repo: "ssh://u456419@u456419.your-storagebox.de:23/./hopknet/borg"
 
 ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEKJxTN4W7Jxg+UTpu/6MujTQNKFZnw/PxY458Cdz+4D ehopkins@ewh-Desktop"
+
+# OPNsense router (roles/opnsense, opnsense.yml)
+opnsense_host: "10.0.2.254"
+opnsense_fqdn: "opnsense.hopk.net"

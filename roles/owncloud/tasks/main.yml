@@ -13,6 +13,31 @@
         - "{{ config_dest }}/data"
         - "{{ config_dest }}/collabora"
 
+    # Collabora serves TLS to Traefik with a cert signed by the local CA (roles/pki).
+    # The parent collabora dir is 0750, so the key is not reachable by other host users.
+    - name: Create Collabora Cert Directory
+      ansible.builtin.file:
+        path: "{{ config_dest }}/collabora/certs"
+        state: directory
+        mode: "0755"
+        owner: 1000
+        group: 1000
+
+    - name: Install Collabora TLS Cert, Key, and CA
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ config_dest }}/collabora/certs/{{ item.dest }}"
+        mode: "0644"
+        owner: 1000
+        group: 1000
+      loop:
+        - { src: "{{ pki_dir | default(playbook_dir + '/pki') }}/hosts/{{ inventory_hostname }}.crt", dest: cert.pem }
+        - { src: "{{ pki_dir | default(playbook_dir + '/pki') }}/hosts/{{ inventory_hostname }}.key", dest: key.pem }
+        - { src: "{{ pki_dir | default(playbook_dir + '/pki') }}/ca.crt", dest: ca-chain.cert.pem }
+      loop_control:
+        label: "{{ item.dest }}"
+      notify: Restart compose stack
+
     - name: Render oCIS app registry
       ansible.builtin.template:
         src: "app-registry.yaml.j2"
@@ -21,6 +46,7 @@
         mode: "0640"
         owner: 1000
         group: 1000
+      notify: Restart compose stack
 
     - name: Render oCIS Content Security Policy
       ansible.builtin.template:
@@ -30,12 +56,13 @@
         mode: "0640"
         owner: 1000
         group: 1000
+      notify: Restart compose stack
 
     - name: Render oCIS Docker Compose
       ansible.builtin.template:
         src: "docker-compose.yml.j2"
         dest: "/home/{{ ansible_user }}/docker-compose.yml"
         force: true
-        mode: "0664"
+        mode: "0640"
         owner: "{{ ansible_user }}"
         group: 994

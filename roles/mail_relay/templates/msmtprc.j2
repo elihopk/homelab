@@ -1,0 +1,20 @@
+# Managed by Ansible (roles/mail_relay).
+# Relays through maddy on the proxy VM. Connects by IP and checks the *.hopk.net cert
+# against smtp.hopk.net, so it doesn't depend on DNS for smtp.hopk.net.
+defaults
+auth              on
+tls               on
+tls_starttls      on
+tls_trust_file    /etc/ssl/certs/ca-certificates.crt
+syslog            LOG_MAIL
+aliases           /etc/aliases
+
+account           relay
+host              {{ hostvars['proxy'].ansible_host }}
+tls_host_override smtp.hopk.net
+port              587
+from              {{ inventory_hostname }}@hopk.net
+user              relay@hopk.net
+password          "{{ smtp_relay_password | replace('\\', '\\\\') | replace('"', '\\"') }}"
+
+account default : relay

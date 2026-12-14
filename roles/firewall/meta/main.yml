@@ -1,0 +1,9 @@
+galaxy_info:
+  author: Eli Hopkins
+  description: Host firewall (nftables) for every Debian host except the router
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [bookworm, trixie]
+dependencies: []

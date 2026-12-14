@@ -1,0 +1,10 @@
+# Loki is no longer published on the LAN (see loki-gateway); Grafana reads it over the
+# compose network. Sits alongside any Loki datasource created in the UI.
+apiVersion: 1
+datasources:
+  - name: Loki (provisioned)
+    uid: loki-provisioned
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false

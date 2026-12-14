@@ -1,0 +1,16 @@
+# Service roles depend on this role, so their tasks can notify these handlers.
+# A changed config file recreates that host's stack once, at the end of the play,
+# instead of every run removing every container.
+- name: Restart compose stack
+  community.docker.docker_compose_v2:
+    project_src: "/home/{{ ansible_user }}"
+    state: present
+    recreate: always
+  become: true
+
+- name: Restart alloy stack
+  community.docker.docker_compose_v2:
+    project_src: "/home/{{ ansible_user }}/alloy"
+    state: present
+    recreate: always
+  become: true

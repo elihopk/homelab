@@ -2,9 +2,10 @@ name: HopkNET Whitelist
 description: "Whitelist events from my ip addresses"
 whitelist:
   reason: "HopkNET IPs"
+  # Single addresses go under ip:, subnets under cidr: (a CIDR under ip: makes CrowdSec fail to start).
   ip:
+    - "162.0.177.14"
+  cidr:
     - "10.0.1.0/24"
     - "10.0.2.0/24"
-    - "10.0.3.0/24"
     - "10.0.4.0/24"
-    - "162.0.177.14"

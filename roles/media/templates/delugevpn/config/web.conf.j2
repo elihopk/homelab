@@ -3,14 +3,14 @@
     "format": 1
 }{
     "base": "/",
-    "cert": "ssl/daemon.cert",
+    "cert": "/certs/{{ inventory_hostname }}.fullchain.crt",
     "default_daemon": "8fd8212a365442119612f3e9a176d6af",
     "enabled_plugins": [],
     "first_login": false,
-    "https": false,
+    "https": true,
     "interface": "0.0.0.0",
     "language": "",
-    "pkey": "ssl/daemon.pkey",
+    "pkey": "/certs/{{ inventory_hostname }}.key",
     "port": 8112,
     "pwd_salt": "{{ deluge_pwd_salt }}",
     "pwd_sha1": "{{ deluge_pwd_sha1 }}",

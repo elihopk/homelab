@@ -1,0 +1,16 @@
+# Managed by Ansible (roles/firewall).
+# Loads only the homelab_fw table. Debian's nftables.service is left disabled on purpose:
+# its /etc/nftables.conf starts with "flush ruleset", which would wipe Docker's rules.
+[Unit]
+Description=Homelab host firewall (nftables table inet homelab_fw)
+Wants=network-pre.target
+Before=network-pre.target docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables.d/homelab-fw.nft
+ExecStop=/usr/sbin/nft delete table inet homelab_fw
+
+[Install]
+WantedBy=multi-user.target

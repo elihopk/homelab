@@ -1,0 +1,8 @@
+galaxy_info:
+  author: Eli Hopkins
+  description: Debian security updates via unattended-upgrades
+  license: ""
+  min_ansible_version: ""
+  platforms: []
+
+dependencies: []

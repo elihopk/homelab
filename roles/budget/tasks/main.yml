@@ -1,27 +1,6 @@
 - name: Become Block
   become: true
   block:
-    - name: Generate private key
-      community.crypto.openssl_privatekey:
-        path: /home/{{ ansible_user }}/actual/selfhost.key
-        size: 2048
-        type: RSA
-        mode: '0600'
-        owner: "{{ ansible_user }}"
-        group: 994
-        state: present
-
-    - name: Generate self-signed certificate
-      community.crypto.x509_certificate:
-        path: /home/{{ ansible_user }}/actual/selfhost.crt
-        privatekey_path: /home/{{ ansible_user }}/actual/selfhost.key
-        provider: selfsigned
-        selfsigned_not_after: "+365d"
-        mode: '0644'
-        owner: "{{ ansible_user }}"
-        group: 994
-        state: present
-
     - name: Create Directory
       ansible.builtin.file:
         path: "/home/{{ ansible_user }}/actual"
@@ -29,6 +8,25 @@
         mode: "0755"
         owner: 1000
         group: 994
+
+    # Cert is signed by the local CA (roles/pki) so Traefik can verify it.
+    - name: Install CA-Signed TLS Key
+      ansible.builtin.copy:
+        src: "{{ pki_dir | default(playbook_dir + '/pki') }}/hosts/{{ inventory_hostname }}.key"
+        dest: /home/{{ ansible_user }}/actual/selfhost.key
+        mode: '0600'
+        owner: "{{ ansible_user }}"
+        group: 994
+      notify: Restart compose stack
+
+    - name: Install CA-Signed TLS Certificate
+      ansible.builtin.copy:
+        src: "{{ pki_dir | default(playbook_dir + '/pki') }}/hosts/{{ inventory_hostname }}.crt"
+        dest: /home/{{ ansible_user }}/actual/selfhost.crt
+        mode: '0644'
+        owner: "{{ ansible_user }}"
+        group: 994
+      notify: Restart compose stack
 
     - name: Copy Docker Compose
       ansible.builtin.copy:

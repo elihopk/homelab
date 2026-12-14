@@ -250,7 +250,7 @@ encryption_passphrase: {{ borg_passphrase }}
 
 # Command to use instead of "ssh". This can be used to specify ssh
 # options. Defaults to not set.
-ssh_command: ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa
+ssh_command: ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/etc/borgmatic/known_hosts -i /home/{{ ansible_user }}/.ssh/id_rsa
 
 # Base path used for various Borg directories. Defaults to $HOME,
 # ~$USER, or ~.
@@ -655,27 +655,41 @@ keep_yearly: 1
 # List of one or more command hooks to execute, triggered at
 # particular points during borgmatic's execution. For each command
 # hook, specify one of "before" or "after", not both.
+# Consistency checks, set explicitly. The systemd service runs borgmatic with its default
+# actions (create, prune, compact, check), so these run as part of the nightly backup.
+checks:
+    - name: repository
+      frequency: 2 weeks
+    - name: archives
+      frequency: 1 month
+check_last: 3
+
+{# Shared by the command hooks below. The backup key reaches every VM (sudo rsync). #}
+{% set ssh = 'ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/etc/borgmatic/known_hosts -i /home/' ~ ansible_user ~ '/.ssh/id_rsa' %}
+{% set rsync = 'rsync -az -e "' ~ ssh ~ '" --rsync-path="sudo rsync"' %}
+{% macro at(host) %}{{ hostvars[host].ansible_user }}@{{ hostvars[host].ansible_host }}{% endmacro %}
 commands:
     - before: everything
       when:
           - create
       run:
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['media1'].ansible_user }}@{{ hostvars['media1'].ansible_host }} "sqlite3 {{ hostvars['media1'].config_dest }}/tautulli/config/tautulli.db '.backup \"{{ hostvars['media1'].config_dest }}/tautulli/config/tautulli.bak.db\"'"
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['media1'].ansible_user }}@{{ hostvars['media1'].ansible_host }} "sqlite3 {{ hostvars['media1'].config_dest }}/plex/config/Library/Application\\ Support/Plex\\ Media\\ Server/Plug-in\\ Support/Databases/com.plexapp.plugins.library.blobs.db '.backup \"{{ hostvars['media1'].config_dest }}/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.bak.db\"'"
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['media1'].ansible_user }}@{{ hostvars['media1'].ansible_host }} "sqlite3 {{ hostvars['media1'].config_dest }}/plex/config/Library/Application\\ Support/Plex\\ Media\\ Server/Plug-in\\ Support/Databases/com.plexapp.plugins.library.db '.backup \"{{ hostvars['media1'].config_dest }}/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.bak.db\"'"
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['media1'].ansible_user }}@{{ hostvars['media1'].ansible_host }} "sqlite3 {{ hostvars['media1'].config_dest }}/sabnzbd/config/admin/history1.db '.backup \"{{ hostvars['media1'].config_dest }}/sabnzbd/config/admin/history1.bak.db\"'"
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['budget'].ansible_user }}@{{ hostvars['budget'].ansible_host }} "sudo sqlite3 {{ hostvars['budget'].config_dest }}/server-files/account.sqlite '.backup \"{{ hostvars['budget'].config_dest }}/server-files/account.bak.sqlite\"'"
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['budget'].ansible_user }}@{{ hostvars['budget'].ansible_host }} "sudo sqlite3 {{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.sqlite '.backup \"{{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.bak.sqlite\"'"
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" --exclude downloads --exclude library --exclude plex/transcode --exclude "plex/config/Library/Application Support/Plex Media Server/Cache" {{ hostvars['media1'].ansible_user }}@{{ hostvars['media1'].ansible_host }}:{{ hostvars['media1'].config_dest }} /backup/
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" --exclude redis {{ hostvars['proxy'].ansible_user }}@{{ hostvars['proxy'].ansible_host }}:{{ hostvars['proxy'].config_dest }} /backup/
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" {{ hostvars['vaultwarden'].ansible_user }}@{{ hostvars['vaultwarden'].ansible_host }}:{{ hostvars['vaultwarden'].config_dest }} /backup/
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" {{ hostvars['budget'].ansible_user }}@{{ hostvars['budget'].ansible_host }}:{{ hostvars['budget'].config_dest }} /backup/
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['owncloud'].ansible_user }}@{{ hostvars['owncloud'].ansible_host }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml stop"
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" {{ hostvars['owncloud'].ansible_user }}@{{ hostvars['owncloud'].ansible_host }}:{{ hostvars['owncloud'].config_dest }} /backup/
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['owncloud'].ansible_user }}@{{ hostvars['owncloud'].ansible_host }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml start"
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" {{ hostvars['resume'].ansible_user }}@{{ hostvars['resume'].ansible_host }}:{{ hostvars['resume'].config_dest }} /backup/
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" --exclude cache {{ hostvars['search'].ansible_user }}@{{ hostvars['search'].ansible_host }}:{{ hostvars['search'].config_dest }} /backup/
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" {{ hostvars['monitor'].ansible_user }}@{{ hostvars['monitor'].ansible_host }}:{{ hostvars['monitor'].config_dest }} /backup/
+          - mkdir -p /backup/opnsense && curl -fsS --config /etc/borgmatic/opnsense-api.curlrc --resolve {{ opnsense_fqdn }}:443:{{ opnsense_host }} -o /backup/opnsense/config.xml https://{{ opnsense_fqdn }}/api/core/backup/download/this
+          - {{ ssh }} {{ at('media1') }} "sqlite3 {{ hostvars['media1'].config_dest }}/tautulli/config/tautulli.db '.backup \"{{ hostvars['media1'].config_dest }}/tautulli/config/tautulli.bak.db\"'"
+          - {{ ssh }} {{ at('media1') }} "sqlite3 {{ hostvars['media1'].config_dest }}/plex/config/Library/Application\\ Support/Plex\\ Media\\ Server/Plug-in\\ Support/Databases/com.plexapp.plugins.library.blobs.db '.backup \"{{ hostvars['media1'].config_dest }}/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.bak.db\"'"
+          - {{ ssh }} {{ at('media1') }} "sqlite3 {{ hostvars['media1'].config_dest }}/plex/config/Library/Application\\ Support/Plex\\ Media\\ Server/Plug-in\\ Support/Databases/com.plexapp.plugins.library.db '.backup \"{{ hostvars['media1'].config_dest }}/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.bak.db\"'"
+          - {{ ssh }} {{ at('media1') }} "sqlite3 {{ hostvars['media1'].config_dest }}/sabnzbd/config/admin/history1.db '.backup \"{{ hostvars['media1'].config_dest }}/sabnzbd/config/admin/history1.bak.db\"'"
+          - {{ ssh }} {{ at('budget') }} "sudo sqlite3 {{ hostvars['budget'].config_dest }}/server-files/account.sqlite '.backup \"{{ hostvars['budget'].config_dest }}/server-files/account.bak.sqlite\"'"
+          - {{ ssh }} {{ at('budget') }} "sudo sqlite3 {{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.sqlite '.backup \"{{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.bak.sqlite\"'"
+          - {{ rsync }} --exclude downloads --exclude library --exclude plex/transcode --exclude "plex/config/Library/Application Support/Plex Media Server/Cache" {{ at('media1') }}:{{ hostvars['media1'].config_dest }} /backup/
+          - {{ rsync }} --exclude redis {{ at('proxy') }}:{{ hostvars['proxy'].config_dest }} /backup/
+          - {{ rsync }} {{ at('vaultwarden') }}:{{ hostvars['vaultwarden'].config_dest }} /backup/
+          - {{ rsync }} {{ at('budget') }}:{{ hostvars['budget'].config_dest }} /backup/
+          - {{ ssh }} {{ at('owncloud') }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml stop"
+          - {{ rsync }} {{ at('owncloud') }}:{{ hostvars['owncloud'].config_dest }} /backup/
+          - {{ ssh }} {{ at('owncloud') }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml start"
+          - {{ rsync }} {{ at('resume') }}:{{ hostvars['resume'].config_dest }} /backup/
+          - {{ rsync }} --exclude cache {{ at('search') }}:{{ hostvars['search'].config_dest }} /backup/
+          - {{ rsync }} {{ at('monitor') }}:{{ hostvars['monitor'].config_dest }} /backup/
           - mv -f /backup/media/tautulli/config/tautulli.bak.db /backup/media/tautulli/config/tautulli.db
           - mv -f "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.bak.db" "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.db"
           - mv -f "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.bak.db" "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.db"
@@ -689,30 +703,32 @@ commands:
           - create
       run:
           - rm -rf /backup/*
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['media1'].ansible_user }}@{{ hostvars['media1'].ansible_host }} "rm {{ hostvars['media1'].config_dest }}/tautulli/config/tautulli.bak.db"
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['media1'].ansible_user }}@{{ hostvars['media1'].ansible_host }} "rm {{ hostvars['media1'].config_dest }}/plex/config/Library/Application\\ Support/Plex\\ Media\\ Server/Plug-in\\ Support/Databases/com.plexapp.plugins.library.blobs.bak.db"
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['media1'].ansible_user }}@{{ hostvars['media1'].ansible_host }} "rm {{ hostvars['media1'].config_dest }}/plex/config/Library/Application\\ Support/Plex\\ Media\\ Server/Plug-in\ Support/Databases/com.plexapp.plugins.library.bak.db"
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['media1'].ansible_user }}@{{ hostvars['media1'].ansible_host }} "rm {{ hostvars['media1'].config_dest }}/sabnzbd/config/admin/history1.bak.db"
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['budget'].ansible_user }}@{{ hostvars['budget'].ansible_host }} "sudo rm {{ hostvars['budget'].config_dest }}/server-files/account.bak.sqlite"
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['budget'].ansible_user }}@{{ hostvars['budget'].ansible_host }} "sudo rm {{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.bak.sqlite"
+          - {{ ssh }} {{ at('media1') }} "rm {{ hostvars['media1'].config_dest }}/tautulli/config/tautulli.bak.db"
+          - {{ ssh }} {{ at('media1') }} "rm {{ hostvars['media1'].config_dest }}/plex/config/Library/Application\\ Support/Plex\\ Media\\ Server/Plug-in\\ Support/Databases/com.plexapp.plugins.library.blobs.bak.db"
+          - {{ ssh }} {{ at('media1') }} "rm {{ hostvars['media1'].config_dest }}/plex/config/Library/Application\\ Support/Plex\\ Media\\ Server/Plug-in\ Support/Databases/com.plexapp.plugins.library.bak.db"
+          - {{ ssh }} {{ at('media1') }} "rm {{ hostvars['media1'].config_dest }}/sabnzbd/config/admin/history1.bak.db"
+          - {{ ssh }} {{ at('budget') }} "sudo rm {{ hostvars['budget'].config_dest }}/server-files/account.bak.sqlite"
+          - {{ ssh }} {{ at('budget') }} "sudo rm {{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.bak.sqlite"
 
     # Don't leave ownCloud down if the backup fails between stop and start.
     - after: error
       run:
-          - ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa {{ hostvars['owncloud'].ansible_user }}@{{ hostvars['owncloud'].ansible_host }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml start"
+          # Failure mail through the maddy relay (roles/mail_relay provides sendmail).
+          - 'printf ''To: {{ owner_email }}\nSubject: [borgmatic] Backup FAILED on {{ inventory_hostname }}\n\nborgmatic failed:\n%s\n\nDetails: journalctl -u borgmatic on {{ inventory_hostname }}\n'' {error} | /usr/sbin/sendmail -t'
+          - {{ ssh }} {{ at('owncloud') }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml start"
 
     - after: everything
       when:
           - extract
       run:
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" ./backup/media/ {{ hostvars['media1'].ansible_user }}@{{ hostvars['media1'].ansible_host }}:{{ hostvars['media1'].config_dest }}/
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" ./backup/rp/ {{ hostvars['proxy'].ansible_user }}@{{ hostvars['proxy'].ansible_host }}:{{ hostvars['proxy'].config_dest }}/
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" ./backup/data/ {{ hostvars['vaultwarden'].ansible_user }}@{{ hostvars['vaultwarden'].ansible_host }}:{{ hostvars['vaultwarden'].config_dest }}/
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" ./backup/actual/ {{ hostvars['budget'].ansible_user }}@{{ hostvars['budget'].ansible_host }}:{{ hostvars['budget'].config_dest }}/
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" ./backup/owncloud/ {{ hostvars['owncloud'].ansible_user }}@{{ hostvars['owncloud'].ansible_host }}:{{ hostvars['owncloud'].config_dest }}/
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" ./backup/resume/ {{ hostvars['resume'].ansible_user }}@{{ hostvars['resume'].ansible_host }}:{{ hostvars['resume'].config_dest }}/
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" ./backup/search/ {{ hostvars['search'].ansible_user }}@{{ hostvars['search'].ansible_host }}:{{ hostvars['search'].config_dest }}/
-          - rsync -az -e "ssh -o StrictHostKeyChecking=no -i /home/{{ ansible_user }}/.ssh/id_rsa" --rsync-path="sudo rsync" ./backup/search/ {{ hostvars['monitor'].ansible_user }}@{{ hostvars['monitor'].ansible_host }}:{{ hostvars['monitor'].config_dest }}/
+          - {{ rsync }} ./backup/media/ {{ at('media1') }}:{{ hostvars['media1'].config_dest }}/
+          - {{ rsync }} ./backup/rp/ {{ at('proxy') }}:{{ hostvars['proxy'].config_dest }}/
+          - {{ rsync }} ./backup/data/ {{ at('vaultwarden') }}:{{ hostvars['vaultwarden'].config_dest }}/
+          - {{ rsync }} ./backup/actual/ {{ at('budget') }}:{{ hostvars['budget'].config_dest }}/
+          - {{ rsync }} ./backup/owncloud/ {{ at('owncloud') }}:{{ hostvars['owncloud'].config_dest }}/
+          - {{ rsync }} ./backup/resume/ {{ at('resume') }}:{{ hostvars['resume'].config_dest }}/
+          - {{ rsync }} ./backup/search/ {{ at('search') }}:{{ hostvars['search'].config_dest }}/
+          - {{ rsync }} ./backup/monitor/ {{ at('monitor') }}:{{ hostvars['monitor'].config_dest }}/
           - mv -f ./backup/borgmatic {{ config_dest }}
           - rm -rf ./backup
           - rm -rf ./borgmatic
@@ -829,6 +845,10 @@ postgresql_databases:
       # create a ~/.pgpass file. Supports the "{credential ...}"
       # syntax.
       password: {{ postgres_password }}
+
+      # TLS, verified against the local CA in the system trust path (roles/pki).
+      ssl_mode: verify-full
+      ssl_root_cert: /usr/local/share/ca-certificates/homelab-ca.crt
 {% endfor %}
 
       # Password with which to connect to the restore database.

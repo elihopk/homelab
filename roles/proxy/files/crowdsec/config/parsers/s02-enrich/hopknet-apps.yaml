@@ -1,0 +1,33 @@
+name: hopknet/apps-whitelist
+description: "Drop already-authenticated traffic from HopkNET apps that looks like crawling/probing"
+# Each rule is scoped to one Traefik router (CLF access logs carry the router name, not the
+# Host) and gated on a status code the app only returns to authenticated clients, so
+# unauthenticated scanners hitting the same services are still seen by every scenario.
+# Actual Budget has its own file (actual-budget.yaml).
+filter: >-
+  evt.Meta.service == 'http' && evt.Meta.log_type in ['http_access-log', 'http_error-log']
+  && evt.Meta.traefik_router_name matches '^(virt|monitor|search|radarr|sonarr|prowlarr|plex|ocis)-https@'
+whitelist:
+  reason: "HopkNET app (authenticated)"
+  expression:
+    # Proxmox, Grafana, SearXNG: two_factor in Authelia with no public bypass paths, so a
+    # 2xx/304 is a logged-in user. Proxmox's UI polls many distinct /api2/json/... paths.
+    - evt.Meta.traefik_router_name matches '^(virt|monitor|search)-https@' && (evt.Meta.http_status matches '^2[0-9][0-9]$' || evt.Meta.http_status == '304')
+    # *arr APIs bypass Authelia for nzb360 but require an API key (401 without one), so a
+    # 2xx under /api/ means a valid key. Bad keys (401) still count toward brute force.
+    - >-
+      evt.Meta.traefik_router_name matches '^(radarr|sonarr|prowlarr)-https@' && evt.Meta.http_path startsWith '/api/'
+      && evt.Meta.http_status matches '^2[0-9][0-9]$'
+    # Plex (no Authelia): library browsing hits a distinct non-static path per item. Plex
+    # answers 401 without a token, so 2xx/206/304 here means an authenticated client.
+    # Complements the hub crowdsecurity/plex-allowlist (transcode/timeline/metadata).
+    - >-
+      evt.Meta.traefik_router_name matches '^plex-https@' && evt.Meta.http_verb in ['GET', 'HEAD'] && evt.Meta.http_status in ['200', '206', '304']
+      && evt.Meta.http_path matches '^/(library|hubs|playlists|playQueues|status|media/providers)/'
+    # ownCloud Infinite Scale sync client (no Authelia): WebDAV answers 401 without auth.
+    # Authenticated syncs GET many distinct files (crawl, or sensitive-files for synced
+    # .git/.env/.sql files) and PROPFIND/HEAD 404s for files not yet uploaded (probing).
+    # Public share links (/dav/public-files/) are deliberately not covered.
+    - >-
+      evt.Meta.traefik_router_name matches '^ocis-https@' && evt.Meta.http_path matches '^/(remote\\.php/(web)?dav|dav/(spaces|files))/'
+      && evt.Meta.http_status in ['200', '201', '204', '206', '207', '304', '404']

@@ -1,2 +1,10 @@
 .ansible_vault_pass.txt
-vars/secrets.yml
+.envrc
+/group_vars/all/secrets.yml
+
+# Local CA and issued keys (see roles/pki). Back up, never commit.
+# Anchored with a leading slash so it does not also ignore roles/pki.
+/pki/
+
+.venv/
+.ansible/

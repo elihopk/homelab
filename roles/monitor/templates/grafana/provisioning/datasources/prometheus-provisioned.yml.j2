@@ -1,0 +1,10 @@
+# Fixed-UID Prometheus datasource so provisioned alert rules can reference it.
+# Sits alongside any datasource created in the UI.
+apiVersion: 1
+datasources:
+  - name: Prometheus (provisioned)
+    uid: prometheus-provisioned
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    editable: false

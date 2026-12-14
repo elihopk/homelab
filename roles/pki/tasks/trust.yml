@@ -1,0 +1,12 @@
+- name: Install Local CA into System Trust Store
+  ansible.builtin.copy:
+    src: "{{ pki_dir }}/ca.crt"
+    dest: "{{ pki_ca_trust_path }}"
+    mode: "0644"
+    owner: root
+    group: root
+  become: true
+  notify: Update CA Certificates
+
+- name: Apply Trust Store Changes Now
+  ansible.builtin.meta: flush_handlers

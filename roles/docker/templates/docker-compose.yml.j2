@@ -1,0 +1,34 @@
+services:
+  alloy:
+    image: grafana/alloy:latest
+    container_name: alloy
+    restart: unless-stopped
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy
+      - /var/log:/var/log
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /usr/local/share/ca-certificates/homelab-ca.crt:/etc/alloy/homelab-ca.crt:ro
+
+  watchtower:
+    image: ghcr.io/nicholas-fedor/watchtower:1
+    container_name: watchtower
+    environment:
+      - PUID=1000
+      - PGID=994
+      - TZ=America/New_York
+      - WATCHTOWER_CLEANUP=true
+      - WATCHTOWER_NO_STARTUP_MESSAGE=true
+      # Update notifications go out through the maddy relay on the proxy VM
+      - WATCHTOWER_NOTIFICATIONS=email
+      - WATCHTOWER_NOTIFICATIONS_HOSTNAME={{ inventory_hostname }}
+      - WATCHTOWER_NOTIFICATION_EMAIL_FROM=watchtower@hopk.net
+      - WATCHTOWER_NOTIFICATION_EMAIL_TO={{ owner_email }}
+      - WATCHTOWER_NOTIFICATION_EMAIL_SERVER=smtp.hopk.net
+      - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT=587
+      - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER=relay@hopk.net
+      - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD={{ smtp_relay_password | replace('$', '$$') }}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped

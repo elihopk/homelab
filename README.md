@@ -31,6 +31,7 @@ ansible.cfg                # Defaults: inventory, vault file, collections path, 
 hosts                      # Inventory: hypervisors + VM groups (services are applied by group)
 deploy-homelab.yml         # Full bootstrap: hypervisors → VMs → services → hardening
 homelab-services.yml       # Reconfigure services, restart stacks, re-apply hardening
+services.yml               # Service plays shared by the three playbooks above (imported, not run directly)
 update-services.yml        # As above + OS/package updates
 docs/                      # Supporting documentation
 roles/                     # Modular roles (platform, apps, monitoring, backups, etc.)
@@ -38,7 +39,7 @@ templates/                 # Shared Jinja templates (e.g., rsyslog)
 vars/                      # Non-secret variables
 ```
 
-> **Secrets:** `vars/secrets.yml` and a private SSH key used for backups are intentionally **not** committed.
+> **Secrets:** `group_vars/all/secrets.yml` and a private SSH key used for backups are intentionally **not** committed.
 
 ---
 
@@ -117,8 +118,8 @@ vars/                      # Non-secret variables
 - **Inventory (`hosts`)**: Hypervisors are listed with static addresses; VM hostnames are grouped by function.  
   Service plays target groups/hosts such as: `media_servers`, `proxy`, `db_servers`, `backup`, `owncloud`, `budget`, `resume`, `search`, `monitor`, and a `docker` group.
 
-- **Variables (`vars/config_vars.yml`)**: Non-secret runtime settings (owner identity, allowlists, endpoints, etc.).  
-  **Secrets** live in a **redacted** file (`vars/secrets.yml`)
+- **Variables (`group_vars/all/config_vars.yml`)**: Non-secret runtime settings (owner identity, allowlists, endpoints, etc.).  
+  **Secrets** live in a **redacted** file (`group_vars/all/secrets.yml`)
 
 - **Templates**: Jinja2 templates render service configs (including syslog, app configs, and compose files) with host/group vars.
 
@@ -126,13 +127,16 @@ vars/                      # Non-secret variables
 
 ## Requirements
 
-- **Ansible** and Python on your control node.
-- **Collections** used by playbooks/roles:  
-  `community.proxmox`, `community.docker`, `community.postgresql`, `community.crypto`, `prometheus.prometheus`.
+- **Python 3.13+** on the control node. The toolchain is pinned in `requirements.txt` (ansible-core 2.22, ansible-lint and the rest of the dev tools) and installed into the repo's `.venv`, not system-wide.
+- **Collections** are pinned in `requirements.yml` and installed into `./.ansible/collections` (see `collections_path` in `ansible.cfg`):
+  `ansible.posix`, `community.crypto`, `community.docker`, `community.general`, `community.postgresql`, `community.proxmox`, `prometheus.prometheus`.
 
 Install with:
 ```bash
-ansible-galaxy collection install -r requirements.yml
+python3 -m venv --clear .venv
+.venv/bin/python -m pip install -r requirements.txt
+source .venv/bin/activate
+ansible-galaxy collection install -r requirements.yml --force
 ```
 
 VMs are **Debian-based** (cloud-init image template).
@@ -166,7 +170,7 @@ ansible-playbook update-services.yml
 ## Security & Secrets
 
 - Password SSH logins are disabled; use **keys** (hardware-backed keys work well here).
-- Keep secrets out of VCS. Store `vars/secrets.yml` with **Ansible Vault** (or your secret manager) and load at runtime.
+- Keep secrets out of VCS. Store `group_vars/all/secrets.yml` with **Ansible Vault** (or your secret manager) and load at runtime.
 - Backup credentials/keys are distributed programmatically
 
 ---

@@ -19,10 +19,13 @@
       logLevel = "debug"
       crowdSecMode = "live"
       crowdsecLapiHost = "crowdsec:8080"
-      crowdsecLapiScheme = "http"
-      crowdsecLapiKey = "{{ bouncer_key.stdout }}"
+      crowdsecLapiScheme = "https"
+      crowdsecLapiTlsCertificateAuthorityFile = "/etc/traefik/homelab-ca.crt"
+      crowdsecLapiKey = "{{ proxy_bouncer_key }}"
       crowdsecLapiPath = "/"
-      remediationStatusCode = 401
+      # 429, not 401/403: blocked requests are logged by Traefik and 401/403/404 feed the
+      # brute-force/probing scenarios, so a ban could renew itself while an app kept retrying.
+      remediationStatusCode = 429
     {# [http.middlewares.crowdsec.forwardAuth]
       address = "http://bouncer-traefik:8080/api/v1/forwardAuth" #}
       trustForwardHeader = true
@@ -264,46 +267,50 @@
 
 
   [http.services]
-    # These use default Docker internal ports
+    # Every backend is HTTPS with a cert from the local CA (roles/pki), verified via
+    # serversTransport.rootCAs in traefik.toml. Bazarr, Seerr and Resume go through an
+    # nginx TLS sidecar on their host; the rest serve TLS themselves.
     [http.services.bazarr.loadBalancer]
       [[http.services.bazarr.loadBalancer.servers]]
-        url = "http://{{ hostvars['media1'].ansible_host }}:6767"
+        url = "https://{{ hostvars['media1'].ansible_host }}:6767"
 
     [http.services.radarr.loadBalancer]
       [[http.services.radarr.loadBalancer.servers]]
-        url = "http://{{ hostvars['media1'].ansible_host }}:7878"
+        url = "https://{{ hostvars['media1'].ansible_host }}:9898"
 
     [http.services.sonarr.loadBalancer]
       [[http.services.sonarr.loadBalancer.servers]]
-        url = "http://{{ hostvars['media1'].ansible_host }}:8989"
+        url = "https://{{ hostvars['media1'].ansible_host }}:9899"
 
     [http.services.deluge.loadBalancer]
       [[http.services.deluge.loadBalancer.servers]]
-        url = "http://{{ hostvars['media1'].ansible_host }}:8112"
+        url = "https://{{ hostvars['media1'].ansible_host }}:8112"
 
     [http.services.prowlarr.loadBalancer]
       [[http.services.prowlarr.loadBalancer.servers]]
-        url = "http://{{ hostvars['media1'].ansible_host }}:9696"
+        url = "https://{{ hostvars['media1'].ansible_host }}:6969"
 
     [http.services.plex.loadBalancer]
+      # Plex only presents the local-CA cert when SNI matches customCertificateDomain.
+      serversTransport = "plex"
       [[http.services.plex.loadBalancer.servers]]
-        url = "http://{{ hostvars['media1'].ansible_host }}:32400"
+        url = "https://{{ hostvars['media1'].ansible_host }}:32400"
 
     [http.services.overseerr.loadBalancer]
       [[http.services.overseerr.loadBalancer.servers]]
-        url = "http://{{ hostvars['media1'].ansible_host }}:5055"
+        url = "https://{{ hostvars['media1'].ansible_host }}:5055"
 
     [http.services.tautulli.loadBalancer]
       [[http.services.tautulli.loadBalancer.servers]]
-        url = "http://{{ hostvars['media1'].ansible_host }}:8181"
+        url = "https://{{ hostvars['media1'].ansible_host }}:8181"
 
     [http.services.sabnzbd.loadBalancer]
       [[http.services.sabnzbd.loadBalancer.servers]]
-        url = "http://{{ hostvars['media1'].ansible_host }}:8080"
+        url = "https://{{ hostvars['media1'].ansible_host }}:9090"
 
     [http.services.vw.loadBalancer]
       [[http.services.vw.loadBalancer.servers]]
-        url = "http://{{ hostvars['vaultwarden'].ansible_host }}:8000"
+        url = "https://{{ hostvars['vaultwarden'].ansible_host }}:8000"
 
     [http.services.budget.loadBalancer]
       [[http.services.budget.loadBalancer.servers]]
@@ -315,7 +322,7 @@
 
     [http.services.ocis.loadBalancer]
       [[http.services.ocis.loadBalancer.servers]]
-        url = "http://{{ hostvars['owncloud'].ansible_host }}:9200"
+        url = "https://{{ hostvars['owncloud'].ansible_host }}:9200"
 
     [http.services.office.loadBalancer]
       [[http.services.office.loadBalancer.servers]]
@@ -323,12 +330,17 @@
 
     [http.services.resume.loadBalancer]
       [[http.services.resume.loadBalancer.servers]]
-        url = "http://{{ hostvars['resume'].ansible_host }}:3000"
+        url = "https://{{ hostvars['resume'].ansible_host }}:3000"
 
     [http.services.search.loadBalancer]
       [[http.services.search.loadBalancer.servers]]
-        url = "http://{{ hostvars['search'].ansible_host }}:8080"
+        url = "https://{{ hostvars['search'].ansible_host }}:8080"
 
     [http.services.monitor.loadBalancer]
       [[http.services.monitor.loadBalancer.servers]]
-        url = "http://{{ hostvars['monitor'].ansible_host }}:3000"
+        url = "https://{{ hostvars['monitor'].ansible_host }}:3000"
+
+  [http.serversTransports]
+    [http.serversTransports.plex]
+      serverName = "plex.hopk.net"
+      rootCAs = ["/etc/traefik/homelab-ca.crt"]

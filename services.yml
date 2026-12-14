@@ -1,0 +1,226 @@
+# Service plays shared by deploy-homelab.yml, homelab-services.yml and update-services.yml.
+# Not meant to be run on its own (it has no SSH pre-warm or CA distribution); add new
+# service plays here, once, and every playbook picks them up.
+# Every play that targets "all" must exclude the router with "all:!opnsense".
+# Variables come from group_vars/all/ (config_vars.yml, plus the vaulted secrets.yml),
+# which Ansible loads for every play, so plays need no vars_files.
+
+- name: Install Exporters on Hypervisors
+  hosts: proxmox_servers
+  tags: exporters
+  vars:
+    smartctl_exporter_system_user: "root"
+    smartctl_exporter_system_group: "root"
+
+  roles:
+    - prometheus.prometheus.node_exporter
+    - prometheus.prometheus.smartctl_exporter
+
+# Database first: its clients (media, proxy, ...) connect with TLS verify-full, so db1
+# must already serve its local-CA cert and have their databases/users.
+- name: Configure Database Servers
+  hosts: db_servers
+  tags: db
+  roles:
+    - db
+
+- name: Configure Media Server
+  hosts: media_servers
+  tags: media
+  roles:
+    - media
+
+- name: Configure Reverse Proxy
+  hosts: proxy
+  tags: proxy
+  roles:
+    - proxy
+
+- name: Configure VaultWarden
+  hosts: vaultwarden
+  tags: vaultwarden
+  roles:
+    - vaultwarden
+
+- name: Configure Backup Server
+  hosts: backup
+  tags: backup
+  roles:
+    - backup
+
+- name: Configure OwnCloud Server
+  hosts: owncloud
+  tags: owncloud
+  roles:
+    - owncloud
+
+- name: Configure Actual Server
+  hosts: budget
+  tags: budget
+  roles:
+    - budget
+
+- name: Configure Reactive Resume
+  hosts: resume
+  tags: resume
+  roles:
+    - resume
+
+- name: Configure Search Server
+  hosts: search
+  tags: search
+  roles:
+    - search
+
+- name: Configure Monitoring Server
+  hosts: monitor
+  tags: monitor
+  roles:
+    - monitor
+
+- name: Install rsyslog on Non-Docker Hosts
+  hosts: all:!docker:!opnsense
+  tags: rsyslog
+  become: true
+  tasks:
+    - name: Install rsyslog
+      ansible.builtin.apt:
+        name: rsyslog
+        state: present
+
+    - name: Copy rsyslog Config
+      ansible.builtin.template:
+        src: "templates/rsyslog.conf.j2"
+        dest: "/etc/rsyslog.conf"
+        force: true
+        mode: "0644"
+        owner: root
+        group: root
+      notify: Restart rsyslog
+
+    - name: Enable rsyslog
+      ansible.builtin.systemd_service:
+        name: rsyslog
+        state: started
+        enabled: true
+
+  handlers:
+    - name: Restart rsyslog
+      ansible.builtin.systemd_service:
+        name: rsyslog
+        state: restarted
+
+# Debian security updates only. VMs reboot at 04:00 when an update needs it;
+# hypervisors and media1 never reboot on their own (see roles/unattended_upgrades).
+- name: Unattended Security Upgrades
+  hosts: all:!opnsense
+  tags: updates
+  become: true
+  roles:
+    - role: mail_relay
+      when: inventory_hostname in groups['vms']
+    - unattended_upgrades
+
+- name: Install Backup Public SSH Key
+  hosts: vms
+  tags: backup_keys
+  become: true
+  tasks:
+    - name: Add Public Key to authorized_keys on VMs
+      ansible.posix.authorized_key:
+        user: "{{ ansible_user }}"
+        state: present
+        key: "{{ lookup('file', 'roles/backup/files/id_rsa.pub') }}"
+        # The key can sudo (borgmatic runs "sudo rsync"), so only accept it from the backup VM.
+        key_options: "from=\"{{ hostvars['backup'].ansible_host }}\""
+
+    - name: Add backup server key to Hetzner Storage Box using ssh-copy-id
+      become: false
+      ansible.builtin.shell: >
+        ssh-copy-id
+        -s
+        -i roles/backup/files/id_rsa.pub
+        -o IdentityFile=/home/ehopkins/.ssh/id_ed25519
+        -o StrictHostKeyChecking=accept-new
+        -o Port=23
+        u456419@u456419.your-storagebox.de
+      delegate_to: localhost
+      run_once: true
+      # noqa no-changed-when run-once
+
+- name: Start Docker Compose Stacks
+  hosts: docker
+  tags: always
+  become: true
+  tasks:
+    # update-services.yml sets compose_pull=always so images are re-pulled; other runs
+    # only pull missing images. Changed configs restart their stack through the
+    # "Restart compose stack" handler in roles/docker.
+    - name: Start Docker Compose Stacks in all VMs
+      community.docker.docker_compose_v2:
+        project_src: /home/{{ ansible_user }}
+        state: present
+        pull: "{{ compose_pull | default('policy') }}"
+
+    - name: Start Alloy Stacks
+      community.docker.docker_compose_v2:
+        project_src: /home/{{ ansible_user }}/alloy
+        state: present
+        pull: "{{ compose_pull | default('policy') }}"
+      when: inventory_hostname != "monitor"
+
+# Host firewall on every host except the router. Last, so a lockout can't stop the
+# services from being configured. Rules load with an automatic rollback (roles/firewall).
+- name: Host Firewall
+  hosts: all:!opnsense
+  tags: firewall
+  roles:
+    - firewall
+
+- name: Turn Off SSH PasswordAuthentication
+  hosts: all:!opnsense
+  tags: ssh
+  become: true
+  tasks:
+    - name: Ensure PasswordAuthentication is disabled
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: '^#?PasswordAuthentication\s+'
+        line: 'PasswordAuthentication no'
+        state: present
+        validate: '/usr/sbin/sshd -t -f %s'
+      notify: Restart SSH
+
+    - name: Ensure PermitRootLogin is key-based only
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: '^#?PermitRootLogin\s+'
+        line: 'PermitRootLogin prohibit-password'
+        state: present
+        validate: '/usr/sbin/sshd -t -f %s'
+      notify: Restart SSH
+
+    # sshd uses the first value it reads, and sshd_config includes sshd_config.d/*.conf at the
+    # top, so a cloud-init drop-in (50-cloud-init.conf) could silently re-enable passwords.
+    # 00- sorts first, so these values win.
+    - name: Enforce SSH Hardening via Drop-In
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/00-hardening.conf
+        content: |
+          # Managed by Ansible
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin prohibit-password
+        mode: "0644"
+        owner: root
+        group: root
+        validate: '/usr/sbin/sshd -t -f %s'
+      notify: Restart SSH
+
+  # Debian's unit is ssh.service ("sshd" is only an alias). Restarting sshd keeps
+  # established sessions, including Ansible's ControlMaster connection.
+  handlers:
+    - name: Restart SSH
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: restarted

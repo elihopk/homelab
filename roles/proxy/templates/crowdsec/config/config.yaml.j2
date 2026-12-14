@@ -27,6 +27,9 @@ db_config:
   db_name: crowdsec
   host: {{ hostvars['db1'].ansible_host }}
   port: 5432
+  # TLS to Postgres, verified against the local CA (mounted from crowdsec-tls/).
+  sslmode: verify-full
+  ssl_ca_cert: /etc/crowdsec-tls/ca.crt
   flush:
     max_items: 5000
     max_age: 7d

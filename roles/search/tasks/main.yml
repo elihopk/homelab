@@ -11,6 +11,28 @@
       loop:
         - "/home/{{ ansible_user }}/search"
 
+    # The searxng entrypoint chowns /etc/searxng to searxng:searxng (977) on every start,
+    # so match that here instead of fighting it. settings.yml holds the secret key and
+    # the metrics password.
+    - name: Create Config Folder
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/search/config"
+        state: directory
+        mode: "0750"
+        owner: 977
+        group: 977
+
+    # Granian serves HTTPS itself; it needs a PKCS#8 key. SearXNG runs as uid/gid 977.
+    - name: Install TLS Certificate
+      ansible.builtin.include_role:
+        name: pki
+        tasks_from: install
+      vars:
+        pki_install_dir: "/home/{{ ansible_user }}/certs"
+        pki_install_owner: 977
+        pki_install_group: 977
+        pki_install_files: [fullchain.crt, pkcs8.key]
+
     - name: Copy Docker Compose
       ansible.builtin.copy:
         src: "docker-compose.yml"
@@ -24,6 +46,7 @@
         src: "settings.yml.j2"
         dest: "/home/{{ ansible_user }}/search/config/settings.yml"
         force: true
-        mode: "0664"
-        owner: "{{ ansible_user }}"
-        group: 994
+        mode: "0640"
+        owner: 977
+        group: 977
+      notify: Restart compose stack

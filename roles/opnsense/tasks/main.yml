@@ -1,0 +1,244 @@
+- name: OPNsense API
+  delegate_to: localhost
+  become: false
+  module_defaults:
+    ansible.builtin.uri:
+      url_username: "{{ opnsense_api_key }}"
+      url_password: "{{ opnsense_api_secret }}"
+      force_basic_auth: true
+      validate_certs: "{{ opnsense_validate_certs }}"
+      return_content: true
+  block:
+    # ---------- Local DNS + firewall access for the backup server ----------
+    - name: Read Unbound Host Overrides
+      ansible.builtin.uri:
+        url: "{{ opnsense_api_url }}/api/unbound/settings/search_host_override"
+      register: opnsense_overrides
+
+    - name: Resolve Router FQDN Locally
+      ansible.builtin.uri:
+        url: "{{ opnsense_api_url }}/api/unbound/settings/add_host_override"
+        method: POST
+        body_format: json
+        body:
+          host:
+            enabled: "1"
+            hostname: "{{ opnsense_fqdn.split('.')[0] }}"
+            domain: "{{ opnsense_fqdn.split('.', 1)[1] }}"
+            rr: A
+            server: "{{ opnsense_host }}"
+            description: "Ansible: router GUI/API resolves locally"
+      when: >-
+        opnsense_overrides.json.rows
+        | selectattr('hostname', 'equalto', opnsense_fqdn.split('.')[0])
+        | selectattr('domain', 'equalto', opnsense_fqdn.split('.', 1)[1])
+        | list | length == 0
+      register: opnsense_override_added
+      changed_when: true
+
+    - name: Apply Unbound Changes
+      ansible.builtin.uri:
+        url: "{{ opnsense_api_url }}/api/unbound/service/reconfigure"
+        method: POST
+        body_format: json
+        body: {}
+      # Not a handler: the API calls below reach the router by this FQDN, so apply it now.
+      when: opnsense_override_added is changed  # noqa: no-handler
+
+    - name: Read Firewall Rules
+      ansible.builtin.uri:
+        url: "{{ opnsense_api_url }}/api/firewall/filter/search_rule?rowCount=-1"
+      register: opnsense_rules
+
+    - name: Allow Backup Server to Pull Router Config
+      ansible.builtin.uri:
+        url: "{{ opnsense_api_url }}/api/firewall/filter/add_rule"
+        method: POST
+        body_format: json
+        body:
+          rule:
+            enabled: "1"
+            action: pass
+            quick: "1"
+            interface: lan
+            direction: in
+            ipprotocol: inet
+            protocol: TCP
+            source_net: "{{ opnsense_backup_source }}"
+            destination_net: "(self)"
+            destination_port: "443"
+            # just before "Block other LAN hosts from firewall GUI/SSH" (600)
+            sequence: "599"
+            description: "Ansible: backup server pulls router config (API)"
+      when: >-
+        opnsense_rules.json.rows
+        | selectattr('description', 'equalto', 'Ansible: backup server pulls router config (API)')
+        | list | length == 0
+      register: opnsense_rule_added
+      changed_when: true
+
+    - name: Apply Firewall Changes
+      ansible.builtin.uri:
+        url: "{{ opnsense_api_url }}/api/firewall/filter/apply"
+        method: POST
+        body_format: json
+        body: {}
+      # Not a handler: apply before moving on so a later failure cannot leave the rule unapplied.
+      when: opnsense_rule_added is changed  # noqa: no-handler
+
+    # ---------- Remote syslog -> Loki ----------
+    - name: Read Syslog Destinations
+      ansible.builtin.uri:
+        url: "{{ opnsense_api_url }}/api/syslog/settings/search_destinations"
+      register: opnsense_syslog_dests
+
+    - name: Set Syslog Destination Facts
+      ansible.builtin.set_fact:
+        opnsense_syslog_existing: >-
+          {{ opnsense_syslog_dests.json.rows
+             | selectattr('description', 'equalto', opnsense_syslog_description) | list }}
+        opnsense_syslog_body:
+          destination:
+            enabled: "1"
+            transport: tcp4
+            program: ""
+            level: "info,notice,warn,err,crit,alert,emerg"
+            facility: ""
+            hostname: "{{ opnsense_syslog_host }}"
+            port: "{{ opnsense_syslog_port | string }}"
+            rfc5424: "1"
+            description: "{{ opnsense_syslog_description }}"
+
+    - name: Add Syslog Destination
+      ansible.builtin.uri:
+        url: "{{ opnsense_api_url }}/api/syslog/settings/add_destination"
+        method: POST
+        body_format: json
+        body: "{{ opnsense_syslog_body }}"
+      when: opnsense_syslog_existing | length == 0
+      register: opnsense_syslog_added
+      changed_when: true
+
+    - name: Update Syslog Destination
+      ansible.builtin.uri:
+        url: "{{ opnsense_api_url }}/api/syslog/settings/set_destination/{{ opnsense_syslog_existing[0].uuid }}"
+        method: POST
+        body_format: json
+        body: "{{ opnsense_syslog_body }}"
+      when: >-
+        opnsense_syslog_existing | length > 0 and (
+          opnsense_syslog_existing[0].hostname != opnsense_syslog_host or
+          opnsense_syslog_existing[0].port | string != opnsense_syslog_port | string or
+          opnsense_syslog_existing[0].enabled != '1')
+      register: opnsense_syslog_updated
+      changed_when: true
+
+    - name: Apply Syslog Changes
+      ansible.builtin.uri:
+        url: "{{ opnsense_api_url }}/api/syslog/service/reconfigure"
+        method: POST
+        body_format: json
+        body: {}
+      when: opnsense_syslog_added is changed or opnsense_syslog_updated is changed
+
+    # ---------- CrowdSec plugin ----------
+    # os-crowdsec is installed by hand (System > Firmware > Plugins), so the API user
+    # doesn't need the System: Firmware privilege (package installs = root).
+    - name: Read CrowdSec Settings
+      ansible.builtin.uri:
+        url: "{{ opnsense_api_url }}/api/crowdsec/general/get"
+        status_code: [200, 403, 404]
+      register: opnsense_crowdsec_settings
+
+    - name: Check os-crowdsec Is Installed and Allowed
+      ansible.builtin.assert:
+        that: opnsense_crowdsec_settings.status == 200
+        fail_msg: >-
+          CrowdSec API returned {{ opnsense_crowdsec_settings.status }}. Install os-crowdsec under
+          System > Firmware > Plugins and give the ansible user the CrowdSec privilege (api/crowdsec/*).
+        quiet: true
+
+    # Agent + firewall bouncer run on the router; the LAPI is the one on the proxy VM.
+    # Only POSTs when one of the wanted keys differs from what the router reports.
+    - name: Configure CrowdSec for Remote LAPI
+      ansible.builtin.uri:
+        url: "{{ opnsense_api_url }}/api/crowdsec/general/set"
+        method: POST
+        body_format: json
+        body:
+          general: "{{ opnsense_crowdsec_wanted }}"
+      vars:
+        opnsense_crowdsec_wanted:
+          agent_enabled: "1"
+          lapi_enabled: "0"
+          lapi_manual_configuration: "1"
+          firewall_bouncer_enabled: "1"
+          rules_enabled: "1"
+          rules_log: "1"
+      when: >-
+        (opnsense_crowdsec_settings.json.general | dict2items
+         | selectattr('key', 'in', opnsense_crowdsec_wanted.keys() | list)
+         | items2dict) != opnsense_crowdsec_wanted
+      register: opnsense_crowdsec_set
+      changed_when: true
+
+- name: Point CrowdSec at the Proxy LAPI
+  become: true
+  block:
+    - name: Copy Local CA for LAPI TLS
+      ansible.builtin.copy:
+        src: "{{ pki_dir | default(playbook_dir + '/pki') }}/ca.crt"
+        dest: "{{ opnsense_crowdsec_ca_path }}"
+        mode: "0644"
+        owner: root
+        group: wheel
+      register: opnsense_crowdsec_ca
+
+    - name: Write LAPI Machine Credentials
+      ansible.builtin.template:
+        src: local_api_credentials.yaml.j2
+        dest: /usr/local/etc/crowdsec/local_api_credentials.yaml
+        mode: "0600"
+        owner: root
+        group: wheel
+      no_log: true
+      register: opnsense_crowdsec_creds
+
+    - name: Set Firewall Bouncer LAPI URL
+      ansible.builtin.lineinfile:
+        path: /usr/local/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
+        regexp: '^api_url:'
+        line: "api_url: {{ opnsense_crowdsec_lapi_url }}"
+      register: opnsense_bouncer_url
+
+    - name: Set Firewall Bouncer CA
+      ansible.builtin.lineinfile:
+        path: /usr/local/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
+        regexp: '^ca_cert_path:'
+        line: "ca_cert_path: {{ opnsense_crowdsec_ca_path }}"
+      register: opnsense_bouncer_ca
+
+    - name: Set Firewall Bouncer API Key
+      ansible.builtin.lineinfile:
+        path: /usr/local/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
+        regexp: '^api_key:'
+        line: "api_key: {{ crowdsec_opnsense_bouncer_key }}"
+      no_log: true
+      register: opnsense_bouncer_key
+
+- name: Apply CrowdSec Configuration
+  ansible.builtin.uri:
+    url: "{{ opnsense_api_url }}/api/crowdsec/service/reconfigure"
+    method: POST
+    body_format: json
+    body: {}
+    url_username: "{{ opnsense_api_key }}"
+    url_password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_validate_certs }}"
+  delegate_to: localhost
+  become: false
+  when: >-
+    opnsense_crowdsec_set is changed or opnsense_crowdsec_creds is changed or
+    opnsense_bouncer_url is changed or opnsense_bouncer_key is changed or
+    opnsense_bouncer_ca is changed or opnsense_crowdsec_ca is changed

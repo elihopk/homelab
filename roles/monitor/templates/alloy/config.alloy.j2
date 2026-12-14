@@ -44,6 +44,14 @@ loki.relabel "rsyslog" {
     target_label = "service_name"
     replacement = "rsyslog"
   }
+  // OPNsense router ships its logs here over TCP/RFC5424 (see roles/opnsense)
+  rule {
+    action = "replace"
+    source_labels = ["host"]
+    regex = "(?i)opnsense.*"
+    target_label = "service_name"
+    replacement = "opnsense"
+  }
 }
 
 loki.relabel "rsyslog_labelmap" {
@@ -107,6 +115,6 @@ loki.source.docker "default" {
 
 loki.write "local" {
   endpoint {
-    url = "http://{{ hostvars['monitor'].ansible_host }}:3100/loki/api/v1/push"
+    url = "http://loki:3100/loki/api/v1/push"
   }
 }

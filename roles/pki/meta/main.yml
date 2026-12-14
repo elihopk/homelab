@@ -1,0 +1,12 @@
+galaxy_info:
+  author: Eli Hopkins
+  description: Local homelab CA, host certificates, and CA trust on all hosts
+  license: ""
+  min_ansible_version: ""
+  platforms: []
+
+  galaxy_tags:
+    - pki
+    - tls
+
+dependencies: []

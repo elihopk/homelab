@@ -9,6 +9,7 @@
           - python3-pip
           - python3-venv
           - python3-virtualenv
+          - pipx
           - libacl1-dev
           - libssl-dev
           - liblz4-dev
@@ -18,13 +19,6 @@
           - pkg-config
           - postgresql-client
         state: present
-
-    - name: Ensure proxmoxer is installed
-      ansible.builtin.pip:
-        name:
-          - pipx
-        state: present
-        break_system_packages: true
 
     - name: Build borgbackup as root
       community.general.pipx:
@@ -67,7 +61,8 @@
       ansible.builtin.file:
         path: "/backup"
         state: directory
-        mode: "0755"
+        # Staging area for every VM's configs and secrets before borg encrypts them.
+        mode: "0700"
         owner: "{{ ansible_user }}"
         group: "{{ ansible_user }}"
 
@@ -75,9 +70,20 @@
       ansible.builtin.template:
         src: config.yaml.j2
         dest: /etc/borgmatic/config.yaml
-        mode: "0664"
+        mode: "0600"
         owner: "root"
         group: "root"
+
+    # API key of the OPNsense "backup-api" user (only privilege: Diagnostics: Configuration History); used by borgmatic to pull config.xml
+    - name: Render OPNsense API Credentials for borgmatic
+      ansible.builtin.copy:
+        dest: /etc/borgmatic/opnsense-api.curlrc
+        content: |
+          user = "{{ opnsense_backup_api_key }}:{{ opnsense_backup_api_secret }}"
+        mode: "0600"
+        owner: root
+        group: root
+      no_log: true
 
     - name: Copy SSH Keys
       ansible.builtin.copy:
@@ -89,6 +95,32 @@
       loop:
         - "id_rsa"
         - "id_rsa.pub"
+
+    # borgmatic ssh/rsync use /etc/borgmatic/known_hosts with host key checking on.
+    # Keys are read over Ansible's own (already verified) connection to each VM.
+    - name: Read SSH Host Keys of Backup Targets
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      delegate_to: "{{ item }}"
+      loop: "{{ groups['vms'] | difference([inventory_hostname]) }}"
+      register: backup_target_host_keys
+
+    - name: Pin Backup Target Host Keys for borgmatic
+      ansible.builtin.known_hosts:
+        path: /etc/borgmatic/known_hosts
+        name: "{{ hostvars[item.item].ansible_host }}"
+        key: "{{ hostvars[item.item].ansible_host }} {{ (item.content | b64decode).split()[0:2] | join(' ') }}"
+        state: present
+      loop: "{{ backup_target_host_keys.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Set borgmatic known_hosts Permissions
+      ansible.builtin.file:
+        path: /etc/borgmatic/known_hosts
+        mode: "0644"
+        owner: root
+        group: root
 
     - name: Download borgmatic Service
       ansible.builtin.get_url:

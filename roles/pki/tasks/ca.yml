@@ -1,0 +1,56 @@
+# Runs once, on the control node.
+- name: Create Local CA on Control Node
+  run_once: true
+  delegate_to: localhost
+  become: false
+  block:
+    - name: Create PKI Directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0700"
+      loop:
+        - "{{ pki_dir }}"
+        - "{{ pki_dir }}/hosts"
+
+    - name: Create CA Private Key
+      community.crypto.openssl_privatekey:
+        path: "{{ pki_dir }}/ca.key"
+        type: ECC
+        curve: secp384r1
+        passphrase: "{{ pki_ca_passphrase | default(omit) }}"
+        cipher: "{{ 'auto' if pki_ca_passphrase is defined else omit }}"
+        mode: "0600"
+
+    - name: Check for Existing CA Certificate
+      ansible.builtin.stat:
+        path: "{{ pki_dir }}/ca.crt"
+      register: pki_ca_cert_stat
+
+    - name: Create CA CSR
+      community.crypto.openssl_csr_pipe:
+        privatekey_path: "{{ pki_dir }}/ca.key"
+        privatekey_passphrase: "{{ pki_ca_passphrase | default(omit) }}"
+        common_name: "{{ pki_ca_common_name }}"
+        use_common_name_for_san: false
+        basic_constraints:
+          - "CA:TRUE"
+          - "pathlen:0"
+        basic_constraints_critical: true
+        key_usage:
+          - keyCertSign
+          - cRLSign
+        key_usage_critical: true
+      register: pki_ca_csr
+      when: not pki_ca_cert_stat.stat.exists
+
+    - name: Self-Sign CA Certificate
+      community.crypto.x509_certificate:
+        path: "{{ pki_dir }}/ca.crt"
+        csr_content: "{{ pki_ca_csr.csr }}"
+        privatekey_path: "{{ pki_dir }}/ca.key"
+        privatekey_passphrase: "{{ pki_ca_passphrase | default(omit) }}"
+        provider: selfsigned
+        selfsigned_not_after: "+{{ pki_ca_valid_days }}d"
+        mode: "0644"
+      when: not pki_ca_cert_stat.stat.exists

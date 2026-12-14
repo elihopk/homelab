@@ -63,6 +63,16 @@ loki.source.docker "default" {
 
 loki.write "local" {
   endpoint {
-    url = "http://{{ hostvars['monitor'].ansible_host }}:3100/loki/api/v1/push"
+    // Loki gateway on the monitor VM: HTTPS (local CA) + basic auth
+    url = "https://{{ hostvars['monitor'].ansible_host }}:3100/loki/api/v1/push"
+
+    basic_auth {
+      username = "alloy"
+      password = "{{ loki_push_password }}"
+    }
+
+    tls_config {
+      ca_file = "/etc/alloy/homelab-ca.crt"
+    }
   }
 }

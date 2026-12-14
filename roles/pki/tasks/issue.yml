@@ -1,0 +1,92 @@
+# Runs on the control node for each host in pki_cert_hosts.
+- name: Issue Host Certificate on Control Node
+  delegate_to: localhost
+  become: false
+  block:
+    - name: Create Host Private Key
+      community.crypto.openssl_privatekey:
+        path: "{{ pki_dir }}/hosts/{{ inventory_hostname }}.key"
+        type: RSA
+        size: 2048
+        mode: "0600"
+
+    - name: Create Host CSR
+      community.crypto.openssl_csr_pipe:
+        privatekey_path: "{{ pki_dir }}/hosts/{{ inventory_hostname }}.key"
+        common_name: "{{ inventory_hostname }}"
+        subject_alt_name: "{{ ['IP:' + ansible_host, 'DNS:' + inventory_hostname] + (pki_extra_sans[inventory_hostname] | default([])) }}"
+        extended_key_usage:
+          - serverAuth
+        key_usage:
+          - digitalSignature
+          - keyEncipherment
+      register: pki_host_csr
+
+    - name: Sign Host Certificate with Local CA
+      community.crypto.x509_certificate:
+        path: "{{ pki_dir }}/hosts/{{ inventory_hostname }}.crt"
+        csr_content: "{{ pki_host_csr.csr }}"
+        provider: ownca
+        ownca_path: "{{ pki_dir }}/ca.crt"
+        ownca_privatekey_path: "{{ pki_dir }}/ca.key"
+        ownca_privatekey_passphrase: "{{ pki_ca_passphrase | default(omit) }}"
+        ownca_not_after: "+{{ pki_cert_valid_days }}d"
+        ownca_not_before: "-1d"
+        # Re-issued automatically when the CSR (e.g. SANs) changes; expiry renewal is handled below.
+        mode: "0644"
+
+    - name: Check Host Certificate Expiry
+      community.crypto.x509_certificate_info:
+        path: "{{ pki_dir }}/hosts/{{ inventory_hostname }}.crt"
+        valid_at:
+          renew: "+{{ pki_cert_renew_days }}d"
+      register: pki_host_cert_info
+
+    - name: Renew Host Certificate Close to Expiry
+      community.crypto.x509_certificate:
+        path: "{{ pki_dir }}/hosts/{{ inventory_hostname }}.crt"
+        csr_content: "{{ pki_host_csr.csr }}"
+        provider: ownca
+        ownca_path: "{{ pki_dir }}/ca.crt"
+        ownca_privatekey_path: "{{ pki_dir }}/ca.key"
+        ownca_privatekey_passphrase: "{{ pki_ca_passphrase | default(omit) }}"
+        ownca_not_after: "+{{ pki_cert_valid_days }}d"
+        ownca_not_before: "-1d"
+        force: true
+        mode: "0644"
+      when: not pki_host_cert_info.valid_at.renew
+
+    # Extra formats some apps need, all derived from the key and cert above:
+    #  - .pkcs8.key: Granian (SearXNG) only reads PKCS#8 keys; Rocket (Vaultwarden) also takes it.
+    #  - .fullchain.crt: leaf + CA, for servers that should send the chain.
+    #  - .pfx: Plex and the *arr apps (.NET) only take PKCS#12. Plex needs AES-256 and a SHA256
+    #    MAC (encryption_level auto with cryptography >= 38; NOT compatibility2022, which is 3DES/SHA1)
+    #    and the CA chain included.
+    - name: Convert Host Key to PKCS#8
+      community.crypto.openssl_privatekey_convert:
+        src_path: "{{ pki_dir }}/hosts/{{ inventory_hostname }}.key"
+        dest_path: "{{ pki_dir }}/hosts/{{ inventory_hostname }}.pkcs8.key"
+        format: pkcs8
+        mode: "0600"
+
+    - name: Build Host Full-Chain Certificate
+      ansible.builtin.copy:
+        content: |
+          {{ lookup('ansible.builtin.file', pki_dir + '/hosts/' + inventory_hostname + '.crt') }}
+          {{ lookup('ansible.builtin.file', pki_dir + '/ca.crt') }}
+        dest: "{{ pki_dir }}/hosts/{{ inventory_hostname }}.fullchain.crt"
+        mode: "0644"
+
+    - name: Build Host PKCS#12 Bundle
+      community.crypto.openssl_pkcs12:
+        action: export
+        path: "{{ pki_dir }}/hosts/{{ inventory_hostname }}.pfx"
+        privatekey_path: "{{ pki_dir }}/hosts/{{ inventory_hostname }}.key"
+        certificate_path: "{{ pki_dir }}/hosts/{{ inventory_hostname }}.crt"
+        other_certificates:
+          - "{{ pki_dir }}/ca.crt"
+        friendly_name: "{{ inventory_hostname }}"
+        passphrase: "{{ pki_pfx_passphrase }}"
+        encryption_level: auto
+        mode: "0600"
+      no_log: true

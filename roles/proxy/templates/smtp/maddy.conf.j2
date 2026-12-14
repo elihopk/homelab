@@ -16,9 +16,12 @@ auth.pass_table local_authdb {
     }
 }
 
-target.smtp relay_to_gmail {
-    targets tcp://smtp.gmail.com:587
-    auth plain "hopknetrelay@gmail.com" "{{ relayhost_password }}"
+# Upstream: Resend (https://resend.com/docs/send-with-smtp). Username is literally "resend",
+# password is a Resend API key (vault: resend_api_key). Every From: must be @hopk.net,
+# the domain verified in Resend. Implicit TLS on 465 so the key never goes out unencrypted.
+target.smtp relay_to_resend {
+    targets tls://smtp.resend.com:465
+    auth plain "resend" "{{ resend_api_key }}"
 }
 
 submission tcp://0.0.0.0:587 {
@@ -27,6 +30,6 @@ submission tcp://0.0.0.0:587 {
     auth &local_authdb
 
     default_destination {
-        deliver_to &relay_to_gmail
+        deliver_to &relay_to_resend
     }
 }

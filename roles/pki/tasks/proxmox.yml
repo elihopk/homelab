@@ -1,0 +1,49 @@
+# Installs the CA-signed cert as the Proxmox web/API (pveproxy) cert.
+# Safe to re-run: only applies when the cert on the node differs, e.g. after a cluster join
+# replaced /etc/pve/nodes/<node>.
+- name: Create Staging Directory for Proxmox Cert
+  ansible.builtin.file:
+    path: /root/pki
+    state: directory
+    mode: "0700"
+    owner: root
+    group: root
+  become: true
+
+- name: Stage Proxmox Cert and Key
+  ansible.builtin.copy:
+    src: "{{ pki_dir }}/hosts/{{ inventory_hostname }}.{{ item.ext }}"
+    dest: "/root/pki/pveproxy.{{ item.ext }}"
+    mode: "{{ item.mode }}"
+    owner: root
+    group: root
+  loop:
+    - { ext: crt, mode: "0644" }
+    - { ext: key, mode: "0600" }
+  become: true
+
+- name: Install Cert into pveproxy if It Differs
+  ansible.builtin.shell: |
+    set -eu
+    if cmp -s /root/pki/pveproxy.crt /etc/pve/nodes/{{ inventory_hostname }}/pveproxy-ssl.pem; then
+      echo unchanged
+    else
+      pvenode cert set /root/pki/pveproxy.crt /root/pki/pveproxy.key --force 1 --restart 1
+      echo changed
+    fi
+  args:
+    executable: /bin/bash
+  register: pki_pveproxy_cert
+  changed_when: "'changed' in pki_pveproxy_cert.stdout"
+  become: true
+
+- name: Wait for Proxmox API after pveproxy Restart
+  ansible.builtin.wait_for:
+    host: "{{ ansible_host }}"
+    port: 8006
+    delay: 3
+    timeout: 60
+  delegate_to: localhost
+  become: false
+  # Not a handler: the next tasks use the Proxmox API, so wait here.
+  when: pki_pveproxy_cert is changed  # noqa: no-handler

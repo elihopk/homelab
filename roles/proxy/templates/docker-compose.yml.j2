@@ -1,6 +1,6 @@
 services:
   authelia:
-    image: authelia/authelia:latest
+    image: authelia/authelia:4
     container_name: authelia
     ports:
       - 9959:9959
@@ -28,7 +28,7 @@ services:
       - "traefik.http.middlewares.cors.headers.customResponseHeaders.Access-Control-Allow-Credentials=true"
       - "traefik.http.routers.authelia.middlewares=crowdsec@file, cors"
   traefik:
-    image: traefik:latest
+    image: traefik:v3
     container_name: traefik
     ports:
       - 80:80
@@ -46,6 +46,7 @@ services:
       - ./traefik/certs:/certs
       - ./traefik/traefik.toml:/etc/traefik/traefik.toml
       - ./traefik/dyn.toml:/etc/traefik/dyn.toml
+      - /usr/local/share/ca-certificates/homelab-ca.crt:/etc/traefik/homelab-ca.crt:ro
       - /var/log/traefik:/var/log/traefik
     labels:
       - "traefik.enable=true"
@@ -56,7 +57,7 @@ services:
       - "traefik.http.routers.traefik.service=api@internal"
       - "traefik.http.routers.traefik.middlewares=chain-authelia@file"
   redis:
-    image: redis:alpine
+    image: redis:8-alpine
     container_name: redis
     volumes:
       - ./redis:/data
@@ -69,6 +70,8 @@ services:
     restart: unless-stopped
     ports:
       - 6060:6060
+      # LAPI (HTTPS), used by the OPNsense agent + firewall bouncer (see roles/opnsense)
+      - 8080:8080
     volumes:
       - ./crowdsec/config:/etc/crowdsec
       - ./crowdsec/data:/var/lib/crowdsec/data
@@ -76,14 +79,24 @@ services:
       - /var/log/syslog:/logs/syslog:ro
       - /var/log/traefik:/logs/traefik
       - /var/log/authelia:/logs/authelia
+      - ./crowdsec-tls:/etc/crowdsec-tls:ro
     environment:
+      # LAPI serves HTTPS with a cert from the local CA (roles/pki). The in-container agent
+      # talks to it over localhost; Traefik and the OPNsense router verify against the CA.
+      - USE_TLS=true
+      - LAPI_CERT_FILE=/etc/crowdsec-tls/lapi.crt
+      - LAPI_KEY_FILE=/etc/crowdsec-tls/lapi.key
+      - CACERT_FILE=/etc/crowdsec-tls/ca.crt
+      - LOCAL_API_URL=https://localhost:8080
       - PUID=1000
       - PGID=994
       - TZ=America/New_York
-      - COLLECTIONS=LePresidente/authelia crowdsecurity/traefik crowdsecurity/linux
-      - BOUNCER_KEY_TRAEFIK=ph
+      - COLLECTIONS=LePresidente/authelia crowdsecurity/traefik crowdsecurity/linux crowdsecurity/plex
+      # Hub app whitelists (Actual migrations, Overseerr browsing); local rules in parsers/s02-enrich/
+      - PARSERS=crowdsecurity/actual-budget-whitelist crowdsecurity/overseerr-whitelist
+      - BOUNCER_KEY_TRAEFIK={{ proxy_bouncer_key }}
   smtp-certs:
-    image: ldez/traefik-certs-dumper:latest
+    image: ldez/traefik-certs-dumper:v2
     container_name: smtp-certs
     restart: unless-stopped
     entrypoint: >-
@@ -95,7 +108,7 @@ services:
       - ./traefik/certs:/data:ro
       - ./smtp/certs:/out
   smtp:
-    image: foxcpp/maddy:latest
+    image: foxcpp/maddy:0.9
     container_name: smtp
     restart: unless-stopped
     depends_on:
@@ -107,15 +120,3 @@ services:
     volumes:
       - ./smtp:/data
       - ./smtp/certs:/certs:ro
-
-  logrotate:
-    image: blacklabelops/logrotate
-    container_name: logrotate
-    restart: unless-stopped
-    volumes:
-      - /var/log/authelia:/var/log/authelia
-      - /var/log/traefik:/var/log/traefik
-    environment:
-      - TZ=America/New_York
-      - LOGS_DIRECTORIES=/var/log/authelia /var/log/traefik
-      - LOGROTATE_COMPRESSION=compress

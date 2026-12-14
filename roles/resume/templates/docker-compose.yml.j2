@@ -1,18 +1,20 @@
 services:
   resume:
-    image: amruthpillai/reactive-resume:latest
+    image: amruthpillai/reactive-resume:v6
     container_name: resume
     restart: unless-stopped
-    ports:
-      - "3000:3000"
+    # No host port: tls-sidecar serves it over HTTPS on 3000.
+    expose:
+      - "3000"
     volumes:
       - ./resume:/app/data
+      - ./certs:/certs:ro
     environment:
       # -- URLs --
       APP_URL: https://resume.hopk.net
 
       # -- Database (Postgres) --
-      DATABASE_URL: postgresql://resume:{{ postgres_dbs.resume.password }}@{{ hostvars['db1'].ansible_host }}:5432/resume
+      DATABASE_URL: postgresql://resume:{{ postgres_dbs.resume.password }}@{{ hostvars['db1'].ansible_host }}:5432/resume?sslmode=verify-full&sslrootcert=/certs/ca.crt
 
       # -- Auth --
       AUTH_SECRET: {{ resume_auth_secret }}
@@ -26,3 +28,16 @@ services:
       SMTP_USER: "relay@hopk.net"
       SMTP_PASS: "{{ smtp_relay_password }}"
       SMTP_SECURE: false
+
+  # HTTPS front for Reactive Resume, which can't serve TLS itself.
+  tls-sidecar:
+    image: nginx:1-alpine
+    container_name: tls-sidecar
+    restart: unless-stopped
+    depends_on:
+      - resume
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./tls-sidecar/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/certs:ro

@@ -1,0 +1,21 @@
+name: hopknet/actual-budget-whitelist
+description: "Drop Actual Budget (budget.hopk.net) traffic that already passed Authelia 2FA"
+# Actual Budget is a SPA that, on every load, fetches dozens of distinct non-static files
+# (/data/migrations/*.sql, sql-wasm.wasm, /data/default-db.sqlite, ...) and then polls
+# POST /sync/* continuously. From outside the LAN that trips http-crawl-non_statics
+# (40 distinct non-static GETs), http-sensitive-files (.sql/.sqlite), and, when the
+# Authelia session times out, LePresidente/http-generic-401-bf on the /sync/* POSTs.
+#
+# Scope is the Traefik budget-https router only. budget.hopk.net is two_factor in
+# Authelia with no bypass rules, so a 2xx/304 there means the request was authenticated.
+# Unauthenticated traffic (302/401/403/404 from Authelia) is still seen by every scenario,
+# except 401s on POST /sync/* which are just an expired session, not a credential attack
+# (Authelia's own login is still covered by LePresidente/authelia-bf).
+filter: >-
+  evt.Meta.service == 'http' && evt.Meta.log_type in ['http_access-log', 'http_error-log'] && (evt.Meta.traefik_router_name contains 'budget-https@'
+  || evt.Meta.target_fqdn == 'budget.hopk.net')
+whitelist:
+  reason: "Actual Budget (authenticated)"
+  expression:
+    - evt.Meta.http_status matches '^2[0-9][0-9]$' || evt.Meta.http_status == '304'
+    - evt.Meta.http_verb == 'POST' && evt.Meta.http_status == '401' && evt.Meta.http_path startsWith '/sync/'

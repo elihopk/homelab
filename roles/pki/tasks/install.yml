@@ -1,0 +1,32 @@
+# Copies this host's CA-signed cert files into a directory that a service's containers mount.
+# Used by service roles with include_role (tasks_from: install), for example:
+#   vars:
+#     pki_install_dir: /home/media/certs
+#     pki_install_owner: 1000
+#     pki_install_group: 994
+#     pki_install_files: [crt, key, pfx]
+# File names on the host are <inventory_hostname>.<suffix>, plus ca.crt.
+# Suffixes: crt, key, pkcs8.key, fullchain.crt, pfx. Keys and the .pfx are 0640, certs 0644.
+# The .pfx holds the private key, so it gets key permissions; Plex reads it because the media
+# compose pins PLEX_UID/PLEX_GID to the install owner/group.
+- name: Create Cert Directory
+  ansible.builtin.file:
+    path: "{{ pki_install_dir }}"
+    state: directory
+    mode: "0755"
+    owner: "{{ pki_install_owner }}"
+    group: "{{ pki_install_group }}"
+  become: true
+
+- name: Install Host Cert Files and CA
+  ansible.builtin.copy:
+    src: "{{ pki_dir }}/{{ 'ca.crt' if item == 'ca' else 'hosts/' + inventory_hostname + '.' + item }}"
+    dest: "{{ pki_install_dir }}/{{ 'ca.crt' if item == 'ca' else inventory_hostname + '.' + item }}"
+    mode: "{{ '0640' if (item is search('key') or item == 'pfx') else '0644' }}"
+    owner: "{{ pki_install_owner }}"
+    group: "{{ pki_install_group }}"
+  loop: "{{ pki_install_files + ['ca'] }}"
+  become: true
+  register: pki_install_result
+  # Only service roles include this file, and they all depend on roles/docker.
+  notify: Restart compose stack

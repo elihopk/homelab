@@ -1,0 +1,31 @@
+# msmtp as the system sendmail, relaying through maddy on the proxy VM (roles/proxy).
+# VMs only: Proxmox ships postfix, which msmtp-mta would replace.
+- name: Become Block
+  become: true
+  block:
+    - name: Install msmtp
+      ansible.builtin.apt:
+        name:
+          - msmtp
+          - msmtp-mta
+        state: present
+
+    - name: Render msmtp Config
+      ansible.builtin.template:
+        src: msmtprc.j2
+        dest: /etc/msmtprc
+        # Holds the relay password; only root (cron, apt, borgmatic) sends mail.
+        mode: "0600"
+        owner: root
+        group: root
+
+    - name: Send Local Mail for root to the Owner
+      ansible.builtin.copy:
+        dest: /etc/aliases
+        content: |
+          # Managed by Ansible (roles/mail_relay); read by msmtp.
+          root: {{ owner_email }}
+          default: {{ owner_email }}
+        mode: "0644"
+        owner: root
+        group: root

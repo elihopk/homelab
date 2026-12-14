@@ -1,0 +1,25 @@
+# Host firewall (nftables) shared by every host except the OPNsense router.
+# Inbound connections to this host from the LAN are dropped unless the source is trusted.
+# Outbound traffic, replies, loopback and Docker's internal bridges are untouched.
+#
+# Trusted sources, all ports:
+#  - every inventory host except the router (computed in the template)
+#  - firewall_admin_sources: desktop and phone
+#  - firewall_router_sources: OPNsense (syslog, CrowdSec LAPI, config backups, port forwards)
+#  - firewall_extra_sources: e.g. the WireGuard subnet
+firewall_enabled: true
+firewall_admin_sources:
+  - 10.0.2.1   # desktop (Ansible control node)
+  - 10.0.2.2   # phone
+firewall_router_sources:
+  - 10.0.1.254
+  - 10.0.2.254
+firewall_extra_sources:
+  - 10.0.4.0/24   # WireGuard clients
+# TCP ports open to ANY source on this host. The proxy sets [80, 443] in the inventory,
+# because WAN port forwards keep the client's public source IP.
+firewall_public_tcp_ports: []
+# Interface the LAN traffic arrives on (vmbr0 on the hypervisors).
+firewall_interface: "{{ ansible_default_ipv4.interface }}"
+# Seconds before new rules are removed again unless Ansible confirms SSH still works.
+firewall_rollback_seconds: 180

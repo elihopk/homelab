@@ -20,9 +20,10 @@ assrt:
   token: ''
 auth:
   apikey: {{ bazarr_api_key }}
-  password: ''
-  type: null
-  username: ''
+  # Bazarr stores the MD5 of the password. The API (key above) is unaffected.
+  password: {{ bazarr_password | hash('md5') }}
+  type: form
+  username: {{ bazarr_username | default('admin') }}
 avistaz:
   cookies: ''
   user_agent: ''

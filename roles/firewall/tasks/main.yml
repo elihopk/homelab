@@ -1,0 +1,113 @@
+- name: Host Firewall
+  when: firewall_enabled | bool
+  become: true
+  block:
+    - name: Install nftables
+      ansible.builtin.apt:
+        name: nftables
+        state: present
+
+    - name: Create nftables Rules Directory
+      ansible.builtin.file:
+        path: /etc/nftables.d
+        state: directory
+        mode: "0755"
+        owner: root
+        group: root
+
+    # backup: true keeps the previous ruleset so a failed check below can restore it.
+    - name: Render Firewall Rules
+      ansible.builtin.template:
+        src: homelab-fw.nft.j2
+        dest: /etc/nftables.d/homelab-fw.nft
+        mode: "0644"
+        owner: root
+        group: root
+        validate: /usr/sbin/nft -c -f %s
+        backup: true
+      register: firewall_rules
+
+    - name: Install Firewall Service
+      ansible.builtin.template:
+        src: homelab-firewall.service.j2
+        dest: /etc/systemd/system/homelab-firewall.service
+        mode: "0644"
+        owner: root
+        group: root
+
+    # Enabled for boot only; the rules are loaded below with a rollback timer.
+    - name: Enable Firewall at Boot
+      ansible.builtin.systemd_service:
+        name: homelab-firewall
+        enabled: true
+        daemon_reload: true
+
+    - name: Check Whether Firewall Table Is Loaded
+      ansible.builtin.command: /usr/sbin/nft list table inet homelab_fw
+      register: firewall_table
+      changed_when: false
+      failed_when: false
+
+    - name: Apply Rules with Automatic Rollback
+      when: firewall_rules is changed or firewall_table.rc != 0
+      block:
+        - name: Clear Any Leftover Rollback Timer
+          ansible.builtin.systemd_service:
+            name: homelab-firewall-rollback.timer
+            state: stopped
+          failed_when: false
+
+        # If this run loses SSH, the timer removes the table again on its own.
+        - name: Arm Rollback Timer
+          ansible.builtin.command: >-
+            systemd-run --collect --unit=homelab-firewall-rollback
+            --on-active={{ firewall_rollback_seconds }}
+            /usr/sbin/nft delete table inet homelab_fw
+          changed_when: true
+
+        - name: Load Firewall Rules
+          ansible.builtin.command: /usr/sbin/nft -f /etc/nftables.d/homelab-fw.nft
+          changed_when: true
+
+        # A brand-new TCP connection from the control node (no SSH login, so no YubiKey
+        # touch). The ControlMaster session can't prove this: it is already established.
+        - name: Check New SSH Connections Still Reach the Host
+          ansible.builtin.wait_for:
+            host: "{{ hostvars[inventory_hostname].ansible_host }}"
+            port: 22
+            timeout: 20
+          delegate_to: localhost
+          become: false
+
+        - name: Disarm Rollback Timer
+          ansible.builtin.systemd_service:
+            name: homelab-firewall-rollback.timer
+            state: stopped
+
+      rescue:
+        - name: Remove New Firewall Rules
+          ansible.builtin.command: /usr/sbin/nft delete table inet homelab_fw
+          changed_when: true
+          failed_when: false
+
+        - name: Restore Previous Rules File
+          ansible.builtin.copy:
+            src: "{{ firewall_rules.backup_file }}"
+            dest: /etc/nftables.d/homelab-fw.nft
+            remote_src: true
+            mode: "0644"
+            owner: root
+            group: root
+          when: firewall_rules.backup_file is defined
+
+        - name: Disable Firewall at Boot (No Known-Good Rules)
+          ansible.builtin.systemd_service:
+            name: homelab-firewall
+            enabled: false
+          when: firewall_rules.backup_file is not defined
+
+        - name: Stop Here
+          ansible.builtin.fail:
+            msg: >-
+              New firewall rules blocked SSH from the control node to {{ inventory_hostname }},
+              so they were removed again. Check firewall_admin_sources and the inventory.

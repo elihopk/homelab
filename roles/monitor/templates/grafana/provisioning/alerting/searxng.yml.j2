@@ -1,0 +1,60 @@
+# SearXNG: email when the same engine keeps erroring.
+# searxng_engines_reliability_total is the engine's success % since the container
+# started, so it only drops when new errors happen. The rule checks hourly whether
+# it dropped in the last hour; "for: 2h" means it fires on the 3rd hourly check in
+# a row with fresh errors (i.e. errors more than twice in a row).
+# Routed straight to the contact point below, so your UI notification policies
+# are untouched.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: Homelab email (provisioned)
+    receivers:
+      - uid: homelab-email
+        type: email
+        settings:
+          addresses: "{{ owner_email }}"
+          singleEmail: true
+
+groups:
+  - orgId: 1
+    name: searxng
+    folder: Homelab
+    interval: 1h
+    rules:
+      - uid: searxng-engine-errors
+        title: SearXNG engine keeps failing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: prometheus-provisioned
+            model:
+              refId: A
+              expr: delta(searxng_engines_reliability_total[1h])
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [0]
+        for: 2h
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: searxng
+        annotations:
+{% raw %}
+          summary: "SearXNG engine {{ $labels.engine_name }} has errored in 3 hourly checks in a row"
+          description: "Reliability fell {{ $values.A }} points in the last hour. Details: https://search.hopk.net/stats/errors"
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)

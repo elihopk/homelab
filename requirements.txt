@@ -1,0 +1,7 @@
+# Control-node tools used directly. Install into the repo venv (Python 3.13+):
+#   python3 -m venv --clear .venv
+#   .venv/bin/python -m pip install -r requirements.txt
+# ~= allows patch updates only; bump the minor version here on purpose.
+ansible-core~=2.22.1
+ansible-lint~=26.11.1
+pre-commit~=4.6

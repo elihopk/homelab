@@ -7,10 +7,35 @@
           - python3-psycopg2
         state: present
 
+    # CrowdSec keeps its state between runs. The Traefik bouncer key is stored outside
+    # crowdsec/, and CrowdSec is only wiped (dir + DB) when that key file doesn't exist yet,
+    # i.e. on a fresh proxy. To force a clean CrowdSec, delete crowdsec-state/traefik_bouncer.key.
+    - name: Create CrowdSec State Directory
+      ansible.builtin.file:
+        path: /home/{{ ansible_user }}/crowdsec-state
+        state: directory
+        mode: "0700"
+        owner: "{{ ansible_user }}"
+        group: 994
+
+    - name: Check for Existing Traefik Bouncer Key
+      ansible.builtin.stat:
+        path: /home/{{ ansible_user }}/crowdsec-state/traefik_bouncer.key
+      register: proxy_bouncer_key_file
+
+    # Remove the running container first: it holds the crowdsec dir and DB sessions open.
+    # The compose start play recreates it from the fresh config.
+    - name: Remove CrowdSec Container Before Wipe
+      community.docker.docker_container:
+        name: crowdsec
+        state: absent
+      when: not proxy_bouncer_key_file.stat.exists
+
     - name: Wipe Crowdsec
       ansible.builtin.file:
         path: "/home/{{ ansible_user }}/crowdsec"
         state: absent
+      when: not proxy_bouncer_key_file.stat.exists
 
     - name: Drop Crowdsec DB
       community.postgresql.postgresql_db:
@@ -19,8 +44,11 @@
         login_host: "{{ hostvars['db1'].ansible_host }}"
         login_user: postgres
         login_password: "{{ postgres_password }}"
-      ignore_errors: true
-      # noqa ignore-errors
+        ssl_mode: verify-full
+        ca_cert: /usr/local/share/ca-certificates/homelab-ca.crt
+        # Ends any session still connected (PostgreSQL 13+), so the drop cannot be blocked.
+        force: true
+      when: not proxy_bouncer_key_file.stat.exists
 
     - name: Create Crowdsec DB
       community.postgresql.postgresql_db:
@@ -30,7 +58,8 @@
         login_host: "{{ hostvars['db1'].ansible_host }}"
         login_user: postgres
         login_password: "{{ postgres_password }}"
-      ignore_errors: true
+        ssl_mode: verify-full
+        ca_cert: /usr/local/share/ca-certificates/homelab-ca.crt
 
     - name: Create Directory Structure
       ansible.builtin.file:
@@ -41,18 +70,100 @@
         group: 994
       loop:
         - /home/{{ ansible_user }}/authelia/config
+        - /home/{{ ansible_user }}/authelia/config/certificates
         - /home/{{ ansible_user }}/authelia/secrets
         - /home/{{ ansible_user }}/crowdsec/config
         - /home/{{ ansible_user }}/crowdsec/data
         - /home/{{ ansible_user }}/traefik
         - /home/{{ ansible_user }}/smtp
 
+    # Authelia trusts certs in /config/certificates (certificates_directory), for Postgres TLS.
+    - name: Install Local CA for Authelia
+      ansible.builtin.copy:
+        src: "{{ pki_dir | default(playbook_dir + '/pki') }}/ca.crt"
+        dest: /home/{{ ansible_user }}/authelia/config/certificates/homelab-ca.crt
+        mode: "0644"
+        owner: 1000
+        group: 994
+      notify: Restart compose stack
+
+    # LAPI TLS cert from the local CA (roles/pki). Kept outside crowdsec/, which is wiped on a fresh install.
+    - name: Create CrowdSec TLS Directory
+      ansible.builtin.file:
+        path: /home/{{ ansible_user }}/crowdsec-tls
+        state: directory
+        mode: "0750"
+        owner: "{{ ansible_user }}"
+        group: 994
+
+    - name: Install CrowdSec LAPI Certificate
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "/home/{{ ansible_user }}/crowdsec-tls/{{ item.dest }}"
+        mode: "{{ item.mode }}"
+        owner: "{{ ansible_user }}"
+        group: 994
+      loop:
+        - { src: "{{ pki_dir | default(playbook_dir + '/pki') }}/hosts/{{ inventory_hostname }}.crt", dest: lapi.crt, mode: "0644" }
+        - { src: "{{ pki_dir | default(playbook_dir + '/pki') }}/hosts/{{ inventory_hostname }}.key", dest: lapi.key, mode: "0640" }
+        - { src: "{{ pki_dir | default(playbook_dir + '/pki') }}/ca.crt", dest: ca.crt, mode: "0644" }
+      notify: Restart compose stack
+
+    # The host's own logrotate (Debian package, daily systemd timer) rotates the Traefik and
+    # Authelia logs; this replaced the unmaintained blacklabelops/logrotate container.
+    # copytruncate keeps the files in place, so Traefik, Authelia and CrowdSec need no signal.
+    - name: Install Logrotate
+      ansible.builtin.apt:
+        name: logrotate
+        state: present
+
+    - name: Rotate Traefik and Authelia Logs
+      ansible.builtin.copy:
+        dest: /etc/logrotate.d/homelab-proxy
+        mode: "0644"
+        owner: root
+        group: root
+        content: |
+          /var/log/traefik/*.log /var/log/authelia/*.log {
+              su root root
+              daily
+              rotate 14
+              maxsize 100M
+              missingok
+              notifempty
+              compress
+              delaycompress
+              copytruncate
+          }
+
+    # Generated once and kept, so the Traefik bouncer key never changes between runs.
+    - name: Generate Traefik Bouncer Key
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['ascii_letters', 'digits'], length=48) }}"
+        dest: /home/{{ ansible_user }}/crowdsec-state/traefik_bouncer.key
+        force: false
+        mode: "0600"
+        owner: "{{ ansible_user }}"
+        group: 994
+      no_log: true
+
+    - name: Read Traefik Bouncer Key
+      ansible.builtin.slurp:
+        src: /home/{{ ansible_user }}/crowdsec-state/traefik_bouncer.key
+      register: proxy_bouncer_key_file_content
+      no_log: true
+
+    - name: Set Traefik Bouncer Key
+      ansible.builtin.set_fact:
+        proxy_bouncer_key: "{{ proxy_bouncer_key_file_content.content | b64decode | trim }}"
+      no_log: true
+
     - name: Render Docker Compose
       ansible.builtin.template:
         src: "docker-compose.yml.j2"
         dest: "/home/{{ ansible_user }}/docker-compose.yml"
         force: true
-        mode: "0664"
+        mode: "0640"
         owner: 1000
         group: 994
 
@@ -63,29 +174,70 @@
         project_src: /home/{{ ansible_user }}
         state: present
 
-    - name: Wait 10 Seconds to be sure crowdsec Defaults Populate
-      ansible.builtin.pause:
-        seconds: 10
-
-    - name: Add CrowdSec bouncer and capture API key
+    # The crowdsec container registers the Traefik bouncer itself on startup, from
+    # BOUNCER_KEY_TRAEFIK in the compose file (the key kept in crowdsec-state/).
+    - name: Wait for CrowdSec to Be Ready
       community.docker.docker_container_exec:
         container: crowdsec
-        command: cscli bouncers add traefikBouncer -o raw
-      register: bouncer_key
+        command: cscli bouncers list -o json
+      register: proxy_crowdsec_bouncers
+      until: proxy_crowdsec_bouncers is succeeded and proxy_crowdsec_bouncers.rc == 0
+      retries: 12
+      delay: 5
+      changed_when: false
 
     - name: Install Local Whitelist
       community.docker.docker_container_exec:
         container: crowdsec
         command: cscli parsers install crowdsecurity/whitelists
 
+    # The OPNsense router runs its own CrowdSec agent + firewall bouncer against this LAPI.
+    # Credentials are fixed vault values so they survive the CrowdSec DB wipe above.
+    - name: Register OPNsense CrowdSec Agent with LAPI
+      community.docker.docker_container_exec:
+        container: crowdsec
+        argv:
+          - cscli
+          - machines
+          - add
+          - opnsense
+          - --password
+          - "{{ crowdsec_opnsense_machine_password }}"
+          - --file
+          - /dev/null
+          - --force
+      no_log: true
+
+    - name: Remove Stale OPNsense Bouncer Registration
+      community.docker.docker_container_exec:
+        container: crowdsec
+        command: cscli bouncers delete opnsenseBouncer
+      failed_when: false
+      changed_when: false
+
+    - name: Register OPNsense Firewall Bouncer with LAPI
+      community.docker.docker_container_exec:
+        container: crowdsec
+        argv:
+          - cscli
+          - bouncers
+          - add
+          - opnsenseBouncer
+          - --key
+          - "{{ crowdsec_opnsense_bouncer_key }}"
+      no_log: true
+
+    # Fresh install only: CrowdSec just generated its defaults and comes back up with the
+    # rendered config in the compose play. Otherwise config changes go through the handler.
     - name: Bring Crowdsec Down
       community.docker.docker_compose_v2:
         services:
           - crowdsec
         project_src: /home/{{ ansible_user }}
         state: absent
+      when: not proxy_bouncer_key_file.stat.exists
 
-    - name: Copy acquis.yaml
+    - name: Copy CrowdSec Acquisition and Local Whitelists
       ansible.builtin.copy:
         src: "{{ item }}"
         dest: "/home/{{ ansible_user }}/{{ item }}"
@@ -94,13 +246,20 @@
         group: 994
       loop:
         - "crowdsec/config/acquis.yaml"
+        # Local whitelists were in the repo but never copied, so they were not active.
+        - "crowdsec/config/parsers/s02-enrich/hopknet.yaml"
+        - "crowdsec/config/parsers/s02-enrich/actual-budget.yaml"
+        - "crowdsec/config/parsers/s02-enrich/hopknet-apps.yaml"
+      notify: Restart compose stack
 
     - name: Render Config Templates
       ansible.builtin.template:
         src: "{{ item }}"
         dest: "{{ ('/home/' + ansible_user + '/' + item) | regex_replace('\\.j2', '') }}"
         force: true
-        mode: "0664"
+        # Secrets/config (incl. the Resend key in maddy.conf) are read by containers running as
+        # root or uid 1000 (owner), so they don't need to be world-readable.
+        mode: "0640"
         owner: "{{ ansible_user }}"
         group: 994
       loop:
@@ -115,16 +274,7 @@
         - traefik/dyn.toml.j2
         - traefik/traefik.toml.j2
         - smtp/maddy.conf.j2
-
-    - name: Debug API key
-      ansible.builtin.debug:
-        msg: "CrowdSec API key is {{ bouncer_key.stdout }}"
-
-    - name: Replace API key in bouncer config
-      ansible.builtin.replace:
-        path: "/home/{{ ansible_user }}/docker-compose.yml"
-        regexp: "BOUNCER_KEY_TRAEFIK=ph"
-        replace: "BOUNCER_KEY_TRAEFIK={{ bouncer_key.stdout }}"
+      notify: Restart compose stack
 
     - name: Start SMTP Relay
       community.docker.docker_compose_v2:
@@ -137,17 +287,19 @@
       community.docker.docker_container_exec:
         container: smtp
         command: maddy creds list
-      register: smtp_creds_list
+      register: proxy_smtp_creds_list
       changed_when: false
 
     - name: Create SMTP Relay Credentials
       community.docker.docker_container_exec:
         container: smtp
         command: maddy creds create -p "{{ smtp_relay_password }}" relay@hopk.net
-      when: "'relay@hopk.net' not in smtp_creds_list.stdout"
+      when: "'relay@hopk.net' not in proxy_smtp_creds_list.stdout"
+      no_log: true
 
     - name: Sync SMTP Relay Password
       community.docker.docker_container_exec:
         container: smtp
         command: maddy creds password -p "{{ smtp_relay_password }}" relay@hopk.net
-      when: "'relay@hopk.net' in smtp_creds_list.stdout"
+      when: "'relay@hopk.net' in proxy_smtp_creds_list.stdout"
+      no_log: true

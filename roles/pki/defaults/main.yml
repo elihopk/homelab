@@ -1,0 +1,37 @@
+# Local homelab certificate authority.
+# The CA and all issued keys live on the control node in pki_dir, which is gitignored.
+# Back this directory up somewhere safe: losing it means re-issuing every cert.
+pki_dir: "{{ playbook_dir }}/pki"
+pki_ca_common_name: "HopkNET Homelab CA"
+pki_ca_valid_days: 3650
+# Leaf certs are kept under 825 days so Apple/browser clients accept them.
+pki_cert_valid_days: 825
+# Re-issue a leaf cert when it has fewer than this many days left.
+pki_cert_renew_days: 30
+# Where the CA cert is installed on every host (Debian trust store path).
+pki_ca_trust_path: /usr/local/share/ca-certificates/homelab-ca.crt
+# Hosts that serve TLS on their LAN IP and need a CA-signed cert.
+# Every Traefik backend on another VM is here, so the proxy -> service hop is encrypted.
+pki_cert_hosts: "{{ groups['proxmox_servers'] + groups['media_servers'] + groups['db_servers'] + ['budget', 'owncloud', 'proxy', 'vaultwarden', 'search', 'resume', 'monitor'] }}"
+# Extra SANs per host, on top of its IP and inventory name.
+pki_extra_sans:
+  virt1: ["DNS:virt.hopk.net"]
+  owncloud: ["DNS:oc.hopk.net", "DNS:office.hopk.net"]
+  budget: ["DNS:budget.hopk.net"]
+  # Plex only serves the custom cert when the SNI matches customCertificateDomain (plex.hopk.net).
+  media1: ["DNS:plex.hopk.net", "DNS:radarr.hopk.net", "DNS:sonarr.hopk.net", "DNS:prowlarr.hopk.net",
+           "DNS:bazarr.hopk.net", "DNS:deluge.hopk.net", "DNS:sabnzbd.hopk.net", "DNS:tautulli.hopk.net",
+           "DNS:request.hopk.net",
+           # Radarr/Sonarr reach Deluge over the compose network as https://deluge:8112
+           "DNS:deluge"]
+  vaultwarden: ["DNS:vw.hopk.net"]
+  search: ["DNS:search.hopk.net"]
+  resume: ["DNS:resume.hopk.net"]
+  # CrowdSec LAPI: reached as crowdsec:8080 by Traefik and localhost:8080 inside the container
+  proxy: ["DNS:crowdsec", "DNS:localhost", "IP:127.0.0.1"]
+  # Loki push gateway
+  monitor: ["DNS:monitor.hopk.net"]
+# Password for the PKCS#12 (.pfx) bundles that Plex and the *arr apps need. Generated once on the
+# control node and kept in pki_dir (gitignored), so it never has to go into the vault.
+pki_pfx_passphrase: "{{ lookup('ansible.builtin.password', pki_dir + '/pfx.pass', length=32, chars=['ascii_letters', 'digits']) }}"
+# Optional: set pki_ca_passphrase in group_vars/all/secrets.yml to encrypt the CA key at rest.

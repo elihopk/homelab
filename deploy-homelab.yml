@@ -5,29 +5,45 @@
 # WARNING: This playbook is NOT idempotent. Do not run this on anything but fresh installs of Proxmox
 
 # May be worth migrating the proxmox stuff to Terraform cause this is super janky
-- name: Configure Proxmox Servers
+- name: Set Up Local CA and Proxmox API Certificates
   hosts: proxmox_servers
-  vars_files:
-    - vars/secrets.yml
-    - vars/config_vars.yml
+  become: true
   tags: deploy
   tasks:
+    - name: Local CA, Host Certs, and CA Trust
+      ansible.builtin.include_role:
+        name: pki
 
-    - name: Disable Enterprise Repo
+    - name: Install Proxmox API Certificate
+      ansible.builtin.include_role:
+        name: pki
+        tasks_from: proxmox
+
+- name: Configure Proxmox Servers
+  hosts: proxmox_servers
+  tags: deploy
+  # proxmoxer may use certifi's bundle; point it at the system store, which trusts the local CA.
+  environment:
+    REQUESTS_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
+  tasks:
+
+    # PVE 8 (bookworm) uses .list files, PVE 9 (trixie) deb822 .sources files.
+    - name: Disable Enterprise Repos
       ansible.builtin.file:
-        path: /etc/apt/sources.list.d/pve-enterprise.list
+        path: "/etc/apt/sources.list.d/{{ item }}"
         state: absent
-    - name: Disable Ceph Enterprise Repo
-      ansible.builtin.file:
-        path: /etc/apt/sources.list.d/ceph.list
-        state: absent
+      loop:
+        - pve-enterprise.list
+        - pve-enterprise.sources
+        - ceph.list
+        - ceph.sources
     - name: Add No-Subscription Repo
       ansible.builtin.apt_repository:
-        repo: deb http://download.proxmox.com/debian/pve bookworm pve-no-subscription
+        repo: deb http://download.proxmox.com/debian/pve {{ ansible_distribution_release }} pve-no-subscription
         state: present
     - name: Add Ceph No-Subscription Repo
       ansible.builtin.apt_repository:
-        repo: deb http://download.proxmox.com/debian/ceph-squid bookworm no-subscription
+        repo: deb http://download.proxmox.com/debian/ceph-squid {{ ansible_distribution_release }} no-subscription
         state: present
 
     - name: Update All Packages to their Latest Version
@@ -57,7 +73,7 @@
             api_host: "{{ ansible_host }}"
             api_user: root@pam
             api_password: "{{ proxmox_servers.proxmox_password }}"
-            validate_certs: false
+            validate_certs: true
             link0: "{{ hostvars[groups['proxmox_servers'][0]].ansible_host }}"
             cluster_name: "hopknet"
           when: inventory_hostname == "virt1"
@@ -71,7 +87,7 @@
             api_host: "{{ hostvars['virt1'].ansible_host }}"
             api_user: root@pam
             api_password: "{{ proxmox_servers.proxmox_password }}"
-            validate_certs: false
+            validate_certs: true
           register: proxmox_cluster_join
           when: inventory_hostname != "virt1"
 
@@ -81,29 +97,46 @@
             api_host: "{{ ansible_host }}"
             api_user: root@pam
             api_password: "{{ proxmox_servers.proxmox_password }}"
-            validate_certs: false
+            validate_certs: true
             master_ip: "{{ hostvars[groups['proxmox_servers'][0]].ansible_host }}"
             fingerprint: "{{ proxmox_cluster_join.cluster_join.nodelist[0].pve_fp }}"
-            cluster_name: "hopk-net"
+            cluster_name: "hopknet"
           when: inventory_hostname == "virt2"
+
+    # Joining a cluster replaces /etc/pve/nodes/<node>, which drops the custom API cert.
+    - name: Re-apply Proxmox API Certificate after Cluster Join
+      ansible.builtin.include_role:
+        name: pki
+        tasks_from: proxmox
 
     - name: Download debian-ci Image
       ansible.builtin.get_url:
-        url: https://cdimage.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2
+        url: https://cdimage.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2
         dest: /root/
-        mode: "666"
+        mode: "0644"
+        checksum: "sha512:https://cdimage.debian.org/images/cloud/trixie/latest/SHA512SUMS"
 
     - name: Create debian-ci VMs
       community.proxmox.proxmox_kvm:
         api_host: "{{ ansible_host }}"
         api_user: root@pam
         api_password: "{{ proxmox_servers.proxmox_password }}"
-        validate_certs: false
+        validate_certs: true
         name: debian-ci
         vmid: "{{ vmid }}"
         state: present
         node: "{{ inventory_hostname }}"
         memory: 2048
+        # UEFI (OVMF) + q35 for every VM cloned from this template. Legacy BIOS with a large
+        # GPT disk is what kept media1 from booting after updates. Existing VMs keep their
+        # firmware: switching an installed VM to OVMF without an EFI boot entry breaks boot.
+        bios: ovmf
+        machine: q35
+        efidisk0:
+          storage: local-btrfs
+          format: raw
+          efitype: 4m
+          pre_enrolled_keys: false
         net:
           net0: "virtio,bridge=vmbr0"
         scsihw: virtio-scsi-single
@@ -123,12 +156,12 @@
         api_host: "{{ ansible_host }}"
         api_user: root@pam
         api_password: "{{ proxmox_servers.proxmox_password }}"
-        validate_certs: false
+        validate_certs: true
         vmid: "{{ vmid }}"
         disk: scsi0
         format: raw
         storage: local-btrfs
-        import_from: "/root/debian-12-generic-amd64.qcow2"
+        import_from: "/root/debian-13-generic-amd64.qcow2"
         state: present
 
     - name: Wait for debian-ci Images to Import
@@ -140,7 +173,7 @@
         api_host: "{{ ansible_host }}"
         api_user: root@pam
         api_password: "{{ proxmox_servers.proxmox_password }}"
-        validate_certs: false
+        validate_certs: true
         vmid: "{{ vmid }}"
         state: template
         node: "{{ inventory_hostname }}"
@@ -154,7 +187,7 @@
         api_host: "{{ ansible_host }}"
         api_user: root@pam
         api_password: "{{ proxmox_servers.proxmox_password }}"
-        validate_certs: false
+        validate_certs: true
         node: "{{ inventory_hostname }}"
         name: "{{ item }}"
         vmid: "{{ vmid }}"
@@ -174,11 +207,11 @@
         api_host: "{{ ansible_host }}"
         api_user: root@pam
         api_password: "{{ proxmox_servers.proxmox_password }}"
-        validate_certs: false
+        validate_certs: true
         vmid: "{{ hostvars[item].vmid }}"
         node: "{{ inventory_hostname }}"
         ciuser: "{{ hostvars[item].ansible_user }}"
-        cipassword: "{{ vars[item].ansible_password }}"
+        cipassword: "{{ lookup('ansible.builtin.vars', item).ansible_password }}"
         sshkeys: "{{ ssh_public_key }}"
         searchdomains: "hopk.net"
         nameservers:
@@ -205,14 +238,14 @@
         api_host: "{{ ansible_host }}"
         api_user: root@pam
         api_password: "{{ proxmox_servers.proxmox_password }}"
-        validate_certs: false
+        validate_certs: true
         vmid: "{{ hostvars[item].vmid }}"
         node: "{{ inventory_hostname }}"
         hostpci:
           hostpci0: "host=00:02.0,pcie=1,rombar=1,x-vga=0"
         update: true
         update_unsafe: true
-      when: item == 'media'
+      when: item in groups['media_servers'] and hostvars[item].proxmox_host == inventory_hostname
       loop: "{{ groups['vms'] }}"
 
     - name: Give resume Host CPU
@@ -220,13 +253,13 @@
         api_host: "{{ ansible_host }}"
         api_user: root@pam
         api_password: "{{ proxmox_servers.proxmox_password }}"
-        validate_certs: false
+        validate_certs: true
         vmid: "{{ hostvars[item].vmid }}"
         node: "{{ inventory_hostname }}"
         cpu: "host"
         update: true
         update_unsafe: true
-      when: item == 'resume'
+      when: item == 'resume' and hostvars[item].proxmox_host == inventory_hostname
       loop: "{{ groups['vms'] }}"
 
     - name: Wait for iGPU on Media
@@ -238,7 +271,7 @@
         api_host: "{{ ansible_host }}"
         api_user: root@pam
         api_password: "{{ proxmox_servers.proxmox_password }}"
-        validate_certs: false
+        validate_certs: true
         vmid: "{{ hostvars[item].vmid }}"
         disk: scsi0
         size: "{{ hostvars[item].proxmox_disk_size | default(10) }}G"
@@ -255,10 +288,20 @@
         api_host: "{{ ansible_host }}"
         api_user: root@pam
         api_password: "{{ proxmox_servers.proxmox_password }}"
-        validate_certs: false
+        validate_certs: true
         vmid: "{{ hostvars[item].vmid }}"
         state: started
       when: hostvars[item].proxmox_host == inventory_hostname
+      loop: "{{ groups['vms'] }}"
+
+    # VMs are freshly created, so any known_hosts entries for their IPs are stale.
+    - name: Forget Old SSH Host Keys for Recreated VMs
+      ansible.builtin.known_hosts:
+        name: "{{ hostvars[item].ansible_host }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      run_once: true  # noqa: run-once[task] - plays here use the default linear strategy
       loop: "{{ groups['vms'] }}"
 
     - name: Wait for all VMs to be reachable via SSH
@@ -268,158 +311,11 @@
       delegate_to: "{{ item }}"
       loop: "{{ groups['vms'] }}"
 
-- name: Install Exporters on Hypervisors
-  hosts: proxmox_servers
-  roles:
-    - prometheus.prometheus.node_exporter
-    - prometheus.prometheus.smartctl_exporter
-
-- name: Configure Media Server
-  hosts: media_servers
-  vars_files:
-    - vars/secrets.yml
-    - vars/config_vars.yml
-  roles:
-    - media
-
-- name: Configure Reverse Proxy
-  hosts: proxy
-  vars_files:
-    - vars/secrets.yml
-    - vars/config_vars.yml
-  roles:
-    - proxy
-
-- name: Configure Database Servers
-  hosts: db_servers
-  vars_files:
-    - vars/secrets.yml
-  roles:
-    - db
-
-- name: Configure VaultWarden
-  hosts: vaultwarden
-  vars_files:
-    - vars/secrets.yml
-  roles:
-    - vaultwarden
-
-- name: Configure Backup Server
-  hosts: backup
-  vars_files:
-    - vars/secrets.yml
-    - vars/config_vars.yml
-  roles:
-    - backup
-
-- name: Configure OwnCloud Server
-  hosts: owncloud
-  vars_files:
-    - vars/secrets.yml
-  roles:
-    - owncloud
-
-- name: Configure Actual Server
-  hosts: budget
-  roles:
-    - budget
-
-- name: Configure Reactive Resume
-  hosts: resume
-  vars_files:
-    - vars/secrets.yml
-  roles:
-    - resume
-
-- name: Configure Search Server
-  hosts: search
-  vars_files:
-    - vars/secrets.yml
-  roles:
-    - search
-
-- name: Configure Monitoring Server
-  hosts: monitor
-  vars_files:
-    - vars/secrets.yml
-  roles:
-    - monitor
-
-- name: Install rsyslog on Non-Docker Hosts
-  hosts: all:!docker
-  become: true
-  tasks:
-    - name: Install rsyslog
-      ansible.builtin.apt:
-        name: rsyslog
-        state: present
-
-    - name: Copy rsyslog Config
-      ansible.builtin.template:
-        src: "templates/rsyslog.conf.j2"
-        dest: "/etc/rsyslog.conf"
-        force: true
-        mode: "0664"
-        owner: root
-        group: root
-
-    - name: Start and Enable rsyslog
-      ansible.builtin.systemd_service:
-        name: rsyslog
-        state: restarted
-        enabled: true
-
-- name: Install Backup Public SSH Key
+- name: Distribute Local CA and Host Certificates to VMs
   hosts: vms
   become: true
-  tasks:
-    - name: Add Public Key to authorized_keys on VMs
-      ansible.posix.authorized_key:
-        user: "{{ ansible_user }}"
-        state: present
-        key: "{{ lookup('file', 'roles/backup/files/id_rsa.pub') }}"
+  roles:
+    - pki
 
-    - name: Add backup server key to Hetzner Storage Box using ssh-copy-id
-      become: false
-      ansible.builtin.shell: >
-        ssh-copy-id
-        -s
-        -i roles/backup/files/id_rsa.pub
-        -o IdentityFile=/home/ehopkins/.ssh/id_ed25519
-        -o Port=23
-        u456419@u456419.your-storagebox.de
-      delegate_to: localhost
-      run_once: true
-      # noqa no-changed-when run-once
-
-- name: Start Docker Compose Stacks
-  hosts: docker
-  become: true
-  tasks:
-    - name: Start Docker Compose Stacks in all VMs
-      community.docker.docker_compose_v2:
-        project_src: /home/{{ ansible_user }}
-        state: present
-
-- name: Turn Off SSH PasswordAuthentication
-  hosts: all
-  become: true
-  tasks:
-    - name: Ensure PasswordAuthentication is disabled
-      ansible.builtin.lineinfile:
-        path: /etc/ssh/sshd_config
-        regexp: '^#?PasswordAuthentication\s+'
-        line: 'PasswordAuthentication no'
-        state: present
-
-    - name: Ensure PermitRootLogin is key-based only
-      ansible.builtin.lineinfile:
-        path: /etc/ssh/sshd_config
-        regexp: '^#?PermitRootLogin\s+'
-        line: 'PermitRootLogin prohibit-password'
-        state: present
-
-    - name: Restart SSH service to apply changes
-      ansible.builtin.service:
-        name: sshd
-        state: restarted
+- name: Configure Services
+  ansible.builtin.import_playbook: services.yml

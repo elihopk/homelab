@@ -1,6 +1,6 @@
 services:
   ocis:
-    image: owncloud/ocis:latest
+    image: owncloud/ocis:9
     container_name: ocis
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
@@ -15,6 +15,7 @@ services:
     volumes:
       - "{{ config_dest }}/config:/etc/ocis"
       - "{{ config_dest }}/data:/var/lib/ocis"
+      - "{{ config_dest }}/collabora/certs:/etc/ocis-certs:ro"
     environment:
       OCIS_URL: https://oc.hopk.net
       OCIS_CONFIG_DIR: /etc/ocis
@@ -23,7 +24,11 @@ services:
       OCIS_LOG_LEVEL: info
       OCIS_INSECURE: "false"
       PROXY_HTTP_ADDR: 0.0.0.0:9200
-      PROXY_TLS: "false"
+      # HTTPS on 9200 with the local-CA cert (same host cert Collabora uses), for the
+      # Traefik -> oCIS hop.
+      PROXY_TLS: "true"
+      PROXY_TRANSPORT_TLS_CERT: /etc/ocis-certs/cert.pem
+      PROXY_TRANSPORT_TLS_KEY: /etc/ocis-certs/key.pem
       PROXY_FORCE_STRICT_TRANSPORT_SECURITY: "true"
       PROXY_CSP_CONFIG_FILE_LOCATION: /etc/ocis/csp.yaml
       GATEWAY_GRPC_ADDR: 0.0.0.0:9142
@@ -43,7 +48,7 @@ services:
       FRONTEND_APP_HANDLER_SECURE_VIEW_APP_ADDR: com.owncloud.api.collaboration.Collabora
       GRAPH_AVAILABLE_ROLES: "b1e2218d-eef8-4d4c-b82d-0f1a1b48f3b5,a8d5fe5e-96e3-418d-825b-534dbdf22b99,fb6c3e19-e378-47e5-b277-9732f9de6e21,58c63c02-1d89-4572-916a-870abc5a1b7d,2d00ce52-1fc2-4dbc-8b95-a73b73395f5a,1c996275-f1c9-4e71-abdf-a42f6495e960,312c0871-5ef7-4b3a-85b6-0e4074c64049,aa97fe03-7980-45ac-9e50-b325749fd7e6"
   collaboration:
-    image: owncloud/ocis:latest
+    image: owncloud/ocis:9
     container_name: ocis-collaboration
     restart: unless-stopped
     command: ["collaboration", "server"]
@@ -83,6 +88,8 @@ services:
     environment:
       username: admin
       password: "{{ collabora_password }}"
+      # Use the local-CA cert mounted below instead of a generated self-signed one.
+      DONT_GEN_SSL_CERT: "true"
       aliasgroup1: "http://collaboration:9300"
       extra_params: >-
         --o:ssl.enable=true
@@ -91,6 +98,9 @@ services:
         --o:net.frame_ancestors=https://oc.hopk.net
     volumes:
       - "{{ config_dest }}/collabora/proof_key:/etc/coolwsd/proof_key:ro"
+      - "{{ config_dest }}/collabora/certs/cert.pem:/etc/coolwsd/cert.pem:ro"
+      - "{{ config_dest }}/collabora/certs/key.pem:/etc/coolwsd/key.pem:ro"
+      - "{{ config_dest }}/collabora/certs/ca-chain.cert.pem:/etc/coolwsd/ca-chain.cert.pem:ro"
     cap_add:
       - MKNOD
     healthcheck:

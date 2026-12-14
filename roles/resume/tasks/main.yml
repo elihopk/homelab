@@ -11,11 +11,40 @@
       loop:
         - "/home/{{ ansible_user }}/resume"
 
+    # Reactive Resume can't serve TLS, so an nginx sidecar does it with the local-CA cert.
+    - name: Install TLS Certificate
+      ansible.builtin.include_role:
+        name: pki
+        tasks_from: install
+      vars:
+        pki_install_dir: "/home/{{ ansible_user }}/certs"
+        pki_install_owner: "{{ ansible_user }}"
+        pki_install_group: 994
+        pki_install_files: [fullchain.crt, key]
+
+    - name: Create TLS Sidecar Directory
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/tls-sidecar"
+        state: directory
+        mode: "0755"
+        owner: "{{ ansible_user }}"
+        group: 994
+
+    - name: Render TLS Sidecar Config
+      ansible.builtin.template:
+        src: "tls-sidecar/nginx.conf.j2"
+        dest: "/home/{{ ansible_user }}/tls-sidecar/nginx.conf"
+        force: true
+        mode: "0644"
+        owner: "{{ ansible_user }}"
+        group: 994
+      notify: Restart compose stack
+
     - name: Render Docker Compose
       ansible.builtin.template:
         src: "docker-compose.yml.j2"
         dest: "/home/{{ ansible_user }}/docker-compose.yml"
         force: true
-        mode: "0664"
+        mode: "0640"
         owner: "{{ ansible_user }}"
         group: 994

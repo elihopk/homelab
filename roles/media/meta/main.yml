@@ -11,7 +11,7 @@ galaxy_info:
     - bazarr
     - deluge
     - sabnzbd
-    - jellyseerr
+    - seerr
     - prowlarr
     - tautulli
 

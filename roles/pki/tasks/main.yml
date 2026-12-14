@@ -1,0 +1,9 @@
+- name: Create Local CA
+  ansible.builtin.include_tasks: ca.yml
+
+- name: Issue Host Certificate
+  ansible.builtin.include_tasks: issue.yml
+  when: inventory_hostname in pki_cert_hosts
+
+- name: Trust Local CA
+  ansible.builtin.include_tasks: trust.yml

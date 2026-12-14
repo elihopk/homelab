@@ -36,7 +36,8 @@ permitted_provisioning_paths = devenv/dev-dashboards|conf/provisioning
 #################################### Server ##############################
 [server]
 # Protocol (http, https, h2, socket)
-protocol = http
+# HTTPS with the local-CA cert (roles/pki) so the Traefik -> Grafana hop is encrypted.
+protocol = https
 
 # Minimum TLS version allowed. By default, this value is empty. Accepted values are: TLS1.2, TLS1.3. If nothing is set TLS1.2 would be taken
 min_tls_version = ""
@@ -70,8 +71,8 @@ static_root_path = public
 enable_gzip = true
 
 # https certs & key file
-cert_file =
-cert_key =
+cert_file = /etc/grafana/certs/{{ inventory_hostname }}.fullchain.crt
+cert_key = /etc/grafana/certs/{{ inventory_hostname }}.key
 cert_pass =
 
 # Certificates file watch interval
@@ -158,7 +159,7 @@ log_queries =
 
 # For "postgres", use either "disable", "require" or "verify-full"
 # For "mysql", use either "true", "false", or "skip-verify".
-ssl_mode = disable
+ssl_mode = verify-full
 
 # For "postgres", use either "1" to enable or "0" to disable SNI
 ssl_sni =
@@ -169,7 +170,7 @@ ssl_sni =
 # For "mysql" use "READ-UNCOMMITTED", "READ-COMMITTED", "REPEATABLE-READ" or "SERIALIZABLE".
 isolation_level =
 
-ca_cert_path =
+ca_cert_path = /etc/grafana/certs/ca.crt
 client_key_path =
 client_cert_path =
 server_cert_name =

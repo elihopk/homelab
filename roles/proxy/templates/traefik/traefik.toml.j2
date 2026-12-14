@@ -34,4 +34,5 @@
     moduleName = "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin"
     version = "v1.4.4"
 [serversTransport]
-  insecureSkipVerify = true
+  # Every backend in dyn.toml is HTTPS with a cert from the local CA (roles/pki).
+  rootCAs = ["/etc/traefik/homelab-ca.crt"]

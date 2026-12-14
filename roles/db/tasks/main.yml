@@ -1,35 +1,87 @@
-- name: Include postgres_exporter with variables
-  ansible.builtin.include_role:
-    name: prometheus.prometheus.postgres_exporter
-  vars:
-    postgres_exporter_name: "postgresql://postgres:{{ postgres_password }}@localhost:5432"
-
 - name: Become Block
   become: true
   block:
     - name: Install Packages
       ansible.builtin.apt:
         name:
-          - postgresql
-          - postgresql-client
+          # Versioned, not the "postgresql" metapackage: on trixie that pulls in 17 and
+          # creates a second, empty cluster next to the live one.
+          - postgresql-{{ db_postgres_version }}
+          - postgresql-client-{{ db_postgres_version }}
           - pgagent
           - acl
           - python3-psycopg2
         state: present
 
-    - name: Copy Postgresql Config
+    # Debian's pgagent ships its extension files for the distro's PostgreSQL (17 on trixie).
+    # Copy them into the live cluster's version while that differs (see db_postgres_version).
+    - name: List pgagent Package Files
+      ansible.builtin.command: dpkg-query -L pgagent
+      register: db_pgagent_package_files
+      changed_when: false
+
+    - name: Make pgagent Extension Files Available to the Live PostgreSQL Version
       ansible.builtin.copy:
         src: "{{ item }}"
-        dest: "/etc/postgresql/15/main/{{ item }}"
-        mode: "0664"
-      loop:
-        - "postgresql.conf"
-        - "pg_hba.conf"
+        dest: "/usr/share/postgresql/{{ db_postgres_version }}/extension/{{ item | basename }}"
+        remote_src: true
+        mode: "0644"
+      loop: "{{ db_pgagent_package_files.stdout_lines | select('match', '^/usr/share/postgresql/[0-9]+/extension/pgagent(\\.control|--.*\\.sql)$') | list }}"
+      when: item | dirname != '/usr/share/postgresql/' ~ db_postgres_version ~ '/extension'
 
-    - name: Restart Postgresql
+    # Server cert from the local CA (roles/pki). The key is root:postgres 0640, which
+    # Postgres accepts for a root-owned key.
+    - name: Create Postgres TLS Directory
+      ansible.builtin.file:
+        path: /etc/postgresql/ssl
+        state: directory
+        mode: "0750"
+        owner: root
+        group: postgres
+
+    - name: Install Postgres TLS Certificate and Key
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "/etc/postgresql/ssl/{{ item.dest }}"
+        mode: "{{ item.mode }}"
+        owner: root
+        group: postgres
+      loop:
+        - { src: "{{ pki_dir | default(playbook_dir + '/pki') }}/hosts/{{ inventory_hostname }}.fullchain.crt", dest: server.fullchain.crt, mode: "0644" }
+        - { src: "{{ pki_dir | default(playbook_dir + '/pki') }}/hosts/{{ inventory_hostname }}.key", dest: server.key, mode: "0640" }
+      loop_control:
+        label: "{{ item.dest }}"
+      notify: Restart Postgresql
+
+    - name: Render postgresql.conf
+      ansible.builtin.template:
+        src: postgresql.conf.j2
+        dest: "/etc/postgresql/{{ db_postgres_version }}/main/postgresql.conf"
+        mode: "0640"
+        owner: postgres
+        group: postgres
+      notify: Restart Postgresql
+
+    - name: Copy pg_hba.conf
+      ansible.builtin.copy:
+        src: pg_hba.conf
+        dest: "/etc/postgresql/{{ db_postgres_version }}/main/pg_hba.conf"
+        mode: "0640"
+        owner: postgres
+        group: postgres
+      notify: Restart Postgresql
+
+    # Restart only when the cert, key or config changed (handler), not on every run:
+    # a restart drops every client connection. Flushed here so the new config is live
+    # before the roles and databases below are managed.
+    - name: Apply Postgres Config Changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Ensure Postgresql Is Running
       ansible.builtin.systemd_service:
-        name: "postgresql"
-        state: restarted
+        name: postgresql
+        state: started
+        enabled: true
 
 - name: Postgres Block
   become: true
@@ -41,6 +93,7 @@
         password: "{{ item.value.password }}"
         state: present
       loop: "{{ postgres_dbs | dict2items }}"
+      no_log: true
 
     - name: Ensure Databases Exist and Set Owner
       community.postgresql.postgresql_db:
@@ -60,3 +113,26 @@
         name: postgres
         password: "{{ postgres_password }}"
         state: present
+
+    # Monitoring role for postgres_exporter: read-only stats (pg_monitor), no password.
+    # It logs in over the Unix socket with peer auth, as the OS user of the same name.
+    - name: Ensure Exporter Role Exists
+      community.postgresql.postgresql_user:
+        name: "{{ db_exporter_role }}"
+        role_attr_flags: LOGIN
+        state: present
+
+    - name: Grant pg_monitor to Exporter Role
+      community.postgresql.postgresql_membership:
+        groups: pg_monitor
+        target_roles: "{{ db_exporter_role }}"
+        state: present
+
+# Before, the DSN held the postgres superuser password in the world-readable systemd unit.
+- name: Install postgres_exporter
+  ansible.builtin.include_role:
+    name: prometheus.prometheus.postgres_exporter
+  vars:
+    postgres_exporter_system_group: "{{ db_exporter_role }}"
+    postgres_exporter_system_user: "{{ db_exporter_role }}"
+    postgres_exporter_name: "postgresql:///postgres?host=/var/run/postgresql&user={{ db_exporter_role }}&sslmode=disable"

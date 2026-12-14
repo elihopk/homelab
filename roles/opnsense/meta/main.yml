@@ -1,0 +1,6 @@
+galaxy_info:
+  author: Eli Hopkins
+  description: Configure OPNsense remote syslog, CrowdSec (remote LAPI) and backup access
+  license: MIT
+  min_ansible_version: "2.15"
+dependencies: []

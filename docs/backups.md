@@ -20,7 +20,8 @@ The setup includes:
    - Destination repository (offsite storage)
    - Retention policy (daily/weekly/monthly pruning)
 3. **Enable scheduling**: A `systemd` service and timer are created to run backups automatically.
-4. **Distribute public key**: Ansible adds the backup server’s public key to each target VM’s `authorized_keys`.
+4. **Router config**: Before each run, borgmatic pulls the OPNsense `config.xml` through the router API (`backup-api` key, limited to the config backup API) into `/backup/opnsense/`.
+5. **Distribute public key**: Ansible adds the backup server’s public key to each target VM’s `authorized_keys`.
 
 ---
 

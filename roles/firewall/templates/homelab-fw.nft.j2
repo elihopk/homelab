@@ -1,0 +1,42 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (roles/firewall). Edits here are overwritten.
+#
+# Its own table, so Docker's and Proxmox's rules are never touched (no "flush ruleset").
+# The first two lines make reloading this file an atomic replace of the table.
+table inet homelab_fw
+delete table inet homelab_fw
+
+table inet homelab_fw {
+    set trusted_v4 {
+        type ipv4_addr
+        flags interval
+        auto-merge
+        elements = {
+{% set inventory_ips = groups['all'] | difference(groups['opnsense'] | default([])) | map('extract', hostvars, 'ansible_host') | list %}
+{% for src in (inventory_ips + firewall_admin_sources + firewall_router_sources + firewall_extra_sources) | unique %}
+            {{ src }},
+{% endfor %}
+        }
+    }
+
+    # Prerouting at priority -150 runs after conntrack and before Docker's DNAT (-100), so
+    # it also covers ports that Docker publishes, which never pass the input hook.
+    chain prerouting {
+        type filter hook prerouting priority -150; policy accept;
+
+        # Only LAN traffic addressed to this host is filtered. Container bridges, loopback
+        # and (on the hypervisors) traffic bridged to VMs pass untouched.
+        iifname != "{{ firewall_interface }}" accept
+        fib daddr type != local accept
+
+        ct state established,related accept
+        meta l4proto { icmp, ipv6-icmp } accept
+
+        ip saddr @trusted_v4 accept
+{% if firewall_public_tcp_ports | length > 0 %}
+        tcp dport { {{ firewall_public_tcp_ports | join(', ') }} } accept
+{% endif %}
+
+        counter drop
+    }
+}

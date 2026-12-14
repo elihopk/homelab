@@ -1,0 +1,29 @@
+# Loki push gateway: the only LAN entry point to Loki.
+# HTTPS with a cert from the local CA (roles/pki), basic auth, push endpoint only.
+# Grafana and the local Alloy reach Loki directly on the compose network.
+server {
+    listen 3100 ssl;
+    http2 on;
+    server_name {{ ansible_host }} monitor.hopk.net;
+
+    ssl_certificate     /etc/nginx/tls/tls.crt;
+    ssl_certificate_key /etc/nginx/tls/tls.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    client_max_body_size 32m;
+
+    location = /loki/api/v1/push {
+        auth_basic           "Loki";
+        auth_basic_user_file /etc/nginx/htpasswd;
+        proxy_pass           http://loki:3100;
+        proxy_set_header     Authorization "";
+    }
+
+    location = /ready {
+        proxy_pass http://loki:3100;
+    }
+
+    location / {
+        return 403;
+    }
+}

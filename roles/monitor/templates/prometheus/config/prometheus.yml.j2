@@ -26,6 +26,10 @@ scrape_configs:
     static_configs:
       - targets: ['{{ ansible_host }}:3100']
   - job_name: 'grafana'
+    # Grafana serves HTTPS with the local-CA cert (roles/pki).
+    scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/homelab-ca.crt
     sample_limit: 100000
     label_limit: 100
     label_name_length_limit: 200
@@ -88,7 +92,7 @@ scrape_configs:
     label_value_length_limit: 512
     static_configs:
       - targets:
-{% for host in groups['all'] %}
+{% for host in groups['all'] | difference(groups['opnsense'] | default([])) %}
         - '{{ hostvars[host]["ansible_host"] }}:9100'
 {% endfor %}
   - job_name: 'postgres'
@@ -107,6 +111,17 @@ scrape_configs:
 {% for host in groups['docker'] %}
         - '{{ hostvars[host]["ansible_host"] }}:8085'
 {% endfor %}
+  - job_name: 'searxng'
+    # Per-engine response time and reliability (general.open_metrics).
+    # Granian serves HTTPS with the local-CA cert, so the basic-auth password isn't sent in clear.
+    scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/homelab-ca.crt
+    basic_auth:
+      username: prometheus
+      password: "{{ searxng_metrics_password }}"
+    static_configs:
+      - targets: ['{{ hostvars["search"]["ansible_host"] }}:8080']
 storage:
   tsdb:
     out_of_order_time_window: 30m

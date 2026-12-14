@@ -8,8 +8,11 @@ services:
       - PGID=994
       - TZ=America/New_York
       - DOMAIN=https://vw.hopk.net
-      - DATABASE_URL=postgresql://vaultwarden:{{ postgres_dbs.vaultwarden.password }}@{{ hostvars['db1'].ansible_host }}:5432/vaultwarden
+      # HTTPS on container port 80 with the local-CA cert, for the Traefik -> Vaultwarden hop.
+      - ROCKET_TLS={certs="/certs/{{ inventory_hostname }}.fullchain.crt",key="/certs/{{ inventory_hostname }}.pkcs8.key"}
+      - DATABASE_URL=postgresql://vaultwarden:{{ postgres_dbs.vaultwarden.password }}@{{ hostvars['db1'].ansible_host }}:5432/vaultwarden?sslmode=verify-full&sslrootcert=/certs/ca.crt
     volumes:
       - ./data/:/data/
+      - ./certs:/certs:ro
     ports:
       - 8000:80

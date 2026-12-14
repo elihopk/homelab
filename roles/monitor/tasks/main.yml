@@ -15,6 +15,7 @@
         - "/home/{{ ansible_user }}/monitor/prometheus/config"
         - "/home/{{ ansible_user }}/monitor/redis"
         - "/home/{{ ansible_user }}/monitor/alloy"
+        - "/home/{{ ansible_user }}/monitor/loki-gateway"
 
     - name: Create Grafana Directory Structure
       ansible.builtin.file:
@@ -26,27 +27,119 @@
       loop:
         - "/home/{{ ansible_user }}/monitor/grafana/data"
         - "/home/{{ ansible_user }}/monitor/grafana/config"
+        - "/home/{{ ansible_user }}/monitor/grafana/provisioning/alerting"
+        - "/home/{{ ansible_user }}/monitor/grafana/provisioning/dashboards"
+        - "/home/{{ ansible_user }}/monitor/grafana/provisioning/datasources"
+        - "/home/{{ ansible_user }}/monitor/grafana/provisioning/plugins"
+
+    # Grafana serves HTTPS itself (grafana.ini [server]); it runs as uid 472.
+    - name: Install Grafana TLS Certificate
+      ansible.builtin.include_role:
+        name: pki
+        tasks_from: install
+      vars:
+        pki_install_dir: "/home/{{ ansible_user }}/monitor/grafana/certs"
+        pki_install_owner: 472
+        pki_install_group: 472
+        pki_install_files: [fullchain.crt, key]
 
     - name: Render Configs
       ansible.builtin.template:
         src: "{{ item }}.j2"
         dest: "/home/{{ ansible_user }}/monitor/{{ item }}"
         force: true
-        mode: "0664"
-        owner: "{{ ansible_user }}"
-        group: 994
+        # grafana.ini holds the admin, DB and SMTP passwords; Grafana runs as uid 472.
+        mode: "{{ '0640' if item is search('grafana') else '0664' }}"
+        owner: "{{ 472 if item is search('grafana') else ansible_user }}"
+        group: "{{ 472 if item is search('grafana') else 994 }}"
       loop:
         - "grafana/config/grafana.ini"
         - "loki/config/local-config.yaml"
-        - "prometheus/config/prometheus.yml"
         - "alloy/config.alloy"
+      notify: Restart compose stack
+
+    - name: Render Prometheus Config
+      # Holds the SearXNG metrics password, so not world-readable.
+      ansible.builtin.template:
+        src: "prometheus/config/prometheus.yml.j2"
+        dest: "/home/{{ ansible_user }}/monitor/prometheus/config/prometheus.yml"
+        force: true
+        mode: "0640"
+        owner: "{{ ansible_user }}"
+        group: 994
+      notify: Restart compose stack
+
+    - name: Render Grafana Provisioning
+      ansible.builtin.template:
+        src: "grafana/provisioning/{{ item }}.j2"
+        dest: "/home/{{ ansible_user }}/monitor/grafana/provisioning/{{ item }}"
+        force: true
+        mode: "0644"
+        owner: 472
+        group: 472
+      loop:
+        - "datasources/prometheus-provisioned.yml"
+        - "datasources/loki-provisioned.yml"
+        - "alerting/searxng.yml"
+      notify: Restart compose stack
+
+    # ---------- Loki push gateway (nginx: HTTPS + basic auth) ----------
+    - name: Create Loki Gateway TLS Directory
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/monitor/loki-gateway/tls"
+        state: directory
+        mode: "0750"
+        owner: "{{ ansible_user }}"
+        group: 994
+
+    - name: Install Loki Gateway Certificate
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "/home/{{ ansible_user }}/monitor/loki-gateway/tls/{{ item.dest }}"
+        mode: "{{ item.mode }}"
+        owner: "{{ ansible_user }}"
+        group: 994
+      loop:
+        - { src: "{{ pki_dir | default(playbook_dir + '/pki') }}/hosts/{{ inventory_hostname }}.crt", dest: tls.crt, mode: "0644" }
+        - { src: "{{ pki_dir | default(playbook_dir + '/pki') }}/hosts/{{ inventory_hostname }}.key", dest: tls.key, mode: "0640" }
+      notify: Restart compose stack
+
+    - name: Render Loki Gateway Config
+      ansible.builtin.template:
+        src: loki-gateway/default.conf.j2
+        dest: "/home/{{ ansible_user }}/monitor/loki-gateway/default.conf"
+        mode: "0644"
+        owner: "{{ ansible_user }}"
+        group: 994
+      notify: Restart compose stack
+
+    # SHA-512 crypt with a salt derived from the password, so the file only changes
+    # when the password does.
+    - name: Hash Loki Push Password
+      ansible.builtin.command:
+        cmd: "openssl passwd -6 -salt {{ (loki_push_password | hash('sha256'))[:16] }} -stdin"
+        stdin: "{{ loki_push_password }}"
+      register: monitor_loki_push_hash
+      changed_when: false
+      no_log: true
+
+    - name: Write Loki Gateway htpasswd
+      ansible.builtin.copy:
+        content: "alloy:{{ monitor_loki_push_hash.stdout }}\n"
+        dest: "/home/{{ ansible_user }}/monitor/loki-gateway/htpasswd"
+        # nginx workers run as uid 101 in the nginx image
+        mode: "0640"
+        owner: 101
+        group: 101
+      no_log: true
+      notify: Restart compose stack
 
     - name: Render Docker Compose
       ansible.builtin.template:
         src: "docker-compose.yml.j2"
         dest: "/home/{{ ansible_user }}/docker-compose.yml"
         force: true
-        mode: "0664"
+        mode: "0640"
         owner: "{{ ansible_user }}"
         group: 994
 

@@ -52,6 +52,8 @@ infrastructure:
       ansible_host: 10.0.1.11
       ansible_user: rp
       config_dest: /home/rp
+      # WAN port forwards (80/443) arrive with public source IPs (roles/firewall).
+      firewall_public_tcp_ports: [80, 443]
       proxmox_host: virt1
       proxmox_memory: 2048
       proxmox_cores: 2
@@ -138,3 +140,13 @@ vms:
     resume:
     search:
     monitor:
+
+# FreeBSD router. Only the pre-warm ping and opnsense.yml target it; every other
+# "all" play excludes it with "all:!opnsense", so keep that on any new "all" play.
+opnsense:
+  hosts:
+    opnsense:
+      ansible_host: 10.0.2.254  # keep in sync with opnsense_host in group_vars/all/config_vars.yml
+      ansible_user: ehopkins
+      ansible_python_interpreter: /usr/local/bin/python3
+      ansible_become_method: sudo

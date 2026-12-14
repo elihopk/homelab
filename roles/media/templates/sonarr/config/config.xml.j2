@@ -1,21 +1,26 @@
 <Config>
   <BindAddress>*</BindAddress>
   <Port>8989</Port>
-  <SslPort>9898</SslPort>
-  <EnableSsl>False</EnableSsl>
+  <SslPort>9899</SslPort>
+  <EnableSsl>True</EnableSsl>
   <LaunchBrowser>True</LaunchBrowser>
   <ApiKey>{{ sonarr_api_key }}</ApiKey>
   <AuthenticationMethod>Forms</AuthenticationMethod>
   <AuthenticationRequired>Enabled</AuthenticationRequired>
   <Branch>main</Branch>
   <LogLevel>debug</LogLevel>
-  <SslCertPath></SslCertPath>
-  <SslCertPassword></SslCertPassword>
+  <SslCertPath>/certs/{{ inventory_hostname }}.pfx</SslCertPath>
+  <SslCertPassword>{{ pki_pfx_passphrase }}</SslCertPassword>
   <UrlBase></UrlBase>
   <InstanceName>Sonarr</InstanceName>
   <UpdateMechanism>Docker</UpdateMechanism>
+  <!-- Sonarr/Radarr/Prowlarr v4/v5 releases only read these fields (connection-string keys
+       exist only in unreleased develop builds). Npgsql's default SSL Mode (Prefer) uses TLS
+       because pg_hba only allows hostssl from the LAN, but it doesn't verify the cert. -->
   <PostgresUser>sonarr</PostgresUser>
-  <PostgresPassword>{{ postgres_dbs['sonarr-main'].password }}</PostgresPassword>
+  <PostgresPassword>{{ postgres_dbs['sonarr-main'].password | e }}</PostgresPassword>
   <PostgresPort>5432</PostgresPort>
   <PostgresHost>{{ hostvars['db1'].ansible_host }}</PostgresHost>
+  <PostgresMainDb>sonarr-main</PostgresMainDb>
+  <PostgresLogDb>sonarr-log</PostgresLogDb>
 </Config>

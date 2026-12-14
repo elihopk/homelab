@@ -1,0 +1,8 @@
+# ansible-lint settings (pre-commit and CI). The repo passes the strictest profile;
+# keep it that way.
+profile: production
+
+exclude_paths:
+  - .venv/
+  - .ansible/
+  - pki/

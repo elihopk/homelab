@@ -22,3 +22,6 @@ End‑to‑end provisioning from hypervisors → VMs → base OS → services �
 
 ### 3) Deploy Homelab
 - The whole homelab can be deployed with one simple command. Just run this and wait for it to finish: `ansible-playbook deploy-homelab.yml`
+
+### 4) Post-Deploy Manual Steps
+- Create the read-only Proxmox token for `pve_exporter` and add it to the vault (see observability.md, "Proxmox exporter token"). Until then the exporter uses the root password.

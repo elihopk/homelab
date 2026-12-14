@@ -1,0 +1,8 @@
+galaxy_info:
+  author: Eli Hopkins
+  description: Send local mail (cron, unattended-upgrades, borgmatic) through the maddy relay
+  license: ""
+  min_ansible_version: ""
+  platforms: []
+
+dependencies: []
