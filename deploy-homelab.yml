@@ -2,7 +2,10 @@
 # This playbook configures all proxmox instances and then deploys and configures all of their VMs
 # The proxmox installs must be done manually and networking must be functional prior to running this
 
-# WARNING: This playbook is NOT idempotent. Do not run this on anything but fresh installs of Proxmox
+# Safe to re-run: existing VMs are not re-cloned, and cloud-init settings (Reconfigure VMs,
+# iGPU, host CPU) and known_hosts cleanup only apply to VMs cloned in the same run, so
+# existing VMs keep their SSH host keys. Use -e deploy_reconfigure_existing_vms=true to
+# re-apply those settings to existing VMs (their host keys will change on next boot).
 
 # May be worth migrating the proxmox stuff to Terraform cause this is super janky
 - name: Set Up Local CA and Proxmox API Certificates
@@ -197,6 +200,17 @@
         full: false
       when: hostvars[item].proxmox_host == inventory_hostname
       loop: "{{ groups['vms'] }}"
+      register: deploy_vm_clones
+
+    # Cloud-init settings (cipassword is re-hashed with a new salt on every write) change the
+    # cloud-init instance-id, so re-applying them to an existing VM makes cloud-init treat its
+    # next boot as a first boot and regenerate the SSH host keys. Only touch VMs cloned in this
+    # run. To re-apply to existing VMs on purpose, pass -e deploy_reconfigure_existing_vms=true.
+    - name: Collect VMs Cloned in This Run
+      ansible.builtin.set_fact:
+        deploy_new_vms: >-
+          {{ deploy_vm_clones.results | selectattr('changed', 'defined') | selectattr('changed')
+             | map(attribute='item') | list }}
 
     - name: Wait for VMs to Create
       ansible.builtin.pause:
@@ -226,7 +240,9 @@
         scsihw: virtio-scsi-pci
         update: true
         update_unsafe: true
-      when: hostvars[item].proxmox_host == inventory_hostname
+      when:
+        - hostvars[item].proxmox_host == inventory_hostname
+        - item in deploy_new_vms or (deploy_reconfigure_existing_vms | default(false) | bool)
       loop: "{{ groups['vms'] }}"
 
     - name: Wait for VMs to Reconfigure
@@ -245,7 +261,9 @@
           hostpci0: "host=00:02.0,pcie=1,rombar=1,x-vga=0"
         update: true
         update_unsafe: true
-      when: item in groups['media_servers'] and hostvars[item].proxmox_host == inventory_hostname
+      when:
+        - item in groups['media_servers'] and hostvars[item].proxmox_host == inventory_hostname
+        - item in deploy_new_vms or (deploy_reconfigure_existing_vms | default(false) | bool)
       loop: "{{ groups['vms'] }}"
 
     - name: Give resume Host CPU
@@ -259,7 +277,9 @@
         cpu: "host"
         update: true
         update_unsafe: true
-      when: item == 'resume' and hostvars[item].proxmox_host == inventory_hostname
+      when:
+        - item == 'resume' and hostvars[item].proxmox_host == inventory_hostname
+        - item in deploy_new_vms or (deploy_reconfigure_existing_vms | default(false) | bool)
       loop: "{{ groups['vms'] }}"
 
     - name: Wait for iGPU on Media
@@ -294,15 +314,15 @@
       when: hostvars[item].proxmox_host == inventory_hostname
       loop: "{{ groups['vms'] }}"
 
-    # VMs are freshly created, so any known_hosts entries for their IPs are stale.
-    - name: Forget Old SSH Host Keys for Recreated VMs
+    # Only VMs cloned in this run have new host keys; existing VMs keep their pinned keys.
+    - name: Forget Old SSH Host Keys for Newly Cloned VMs
       ansible.builtin.known_hosts:
         name: "{{ hostvars[item].ansible_host }}"
         state: absent
       delegate_to: localhost
       become: false
       run_once: true  # noqa: run-once[task] - plays here use the default linear strategy
-      loop: "{{ groups['vms'] }}"
+      loop: "{{ groups['proxmox_servers'] | map('extract', hostvars) | map(attribute='deploy_new_vms', default=[]) | flatten | unique }}"
 
     - name: Wait for all VMs to be reachable via SSH
       ansible.builtin.wait_for_connection:

@@ -11,14 +11,13 @@ The router is in the inventory as group `opnsense` (user `ehopkins`). Every `hos
 
 ## Run order
 1. `ansible-playbook homelab-services.yml --tags proxy`: publishes the LAPI (now HTTPS) and registers the router's machine and bouncer. Until step 2 runs, the router still points at `http://` and can't reach the LAPI.
-2. `ansible-playbook opnsense.yml`: needs YubiKey touches (SSH as `ehopkins`) and the sudo password from the vault.
+2. `ansible-playbook opnsense.yml`: needs YubiKey touches (SSH as `ehopkins`). sudo on the router is set to "No password" for `ehopkins` (a sudo password would need the TOTP code too), so no become password is used.
 3. `ansible-playbook homelab-services.yml --tags backup,monitor`
 
 ## Vault variables (group_vars/all/secrets.yml)
 | Variable | What |
 |---|---|
 | `opnsense_api_key` / `opnsense_api_secret` | API key of the `ansible` user (see below) |
-| `opnsense_become_password` | `ehopkins` password (sudo on the router) |
 | `opnsense_backup_api_key` / `opnsense_backup_api_secret` | API key of the `backup-api` user (scrambled password, no shell, only *Diagnostics: Configuration History*, the privilege that covers `api/core/backup/*`) |
 | `crowdsec_opnsense_machine_password` | random string (e.g. `openssl rand -hex 32`) |
 | `crowdsec_opnsense_bouncer_key` | random string (e.g. `openssl rand -hex 32`) |

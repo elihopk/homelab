@@ -3,19 +3,19 @@
 #
 # Needs in group_vars/all/secrets.yml:
 #   opnsense_api_key / opnsense_api_secret            API key of the limited `ansible` user (docs/opnsense.md)
-#   opnsense_become_password                          ehopkins' password (sudo on the router)
 #   crowdsec_opnsense_machine_password                random string, shared with the proxy role
 #   crowdsec_opnsense_bouncer_key                     random string, shared with the proxy role
 #
 # Run the proxy role first (it registers the router with the CrowdSec LAPI):
 #   ansible-playbook homelab-services.yml --tags proxy
 #   ansible-playbook opnsense.yml
+#
+# sudo on the router is set to "No password" for ehopkins (SSH itself needs the YubiKey),
+# so there is no become password.
 
 - name: Configure OPNsense Router
   hosts: opnsense
   gather_facts: false
-  vars:
-    ansible_become_password: "{{ opnsense_become_password }}"
   pre_tasks:
     # Open the SSH ControlMaster socket (YubiKey touch) up front. The API tasks run on
     # localhost, so otherwise the first SSH connection is the become task, and a touch

@@ -4,7 +4,7 @@
     "config:recommended",
     "helpers:pinGitHubActionDigests"
   ],
-  "description": "Opens PRs for container image tags in the role compose files (plain and Jinja). Images on a major tag (traefik:v3, authelia:4, ...) get a PR when a new major ships; Watchtower handles patch updates within that tag. Images on :latest can't be tracked by Renovate and are updated by Watchtower only. Also tracks the Traefik CrowdSec bouncer plugin version, plus requirements.txt (pip) and requirements.yml (Galaxy) through Renovate's built-in managers. GitHub Actions in .github/workflows are pinned to commit digests and kept current.",
+  "description": "Opens PRs for container image tags in the role compose files (plain and Jinja). Images on a major tag (traefik:v3, authelia:4, ...) get a PR when a new major ships; Watchtower handles patch updates within that tag. Images on :latest can't be tracked by Renovate and are updated by Watchtower only. Also tracks the Traefik CrowdSec bouncer plugin version, plus requirements.txt (pip) and requirements.yml (Galaxy) through Renovate's built-in managers. GitHub Actions in .github/workflows are pinned to commit digests and kept current. Noise control: Renovate runs weekly; the Ansible toolchain (pip, Galaxy, CI Python) and GitHub Actions are each one grouped branch that merges itself straight to main once the Lint workflow passes, with no PR. A PR only appears if lint fails or the update is major. Container images, the CrowdSec plugin and ansible-core minor bumps stay manual PRs.",
   "docker-compose": {
     "enabled": false
   },
@@ -34,11 +34,84 @@
   "timezone": "America/New_York",
   "packageRules": [
     {
-      "description": "Group the Python tooling so ansible-core and ansible-lint move together",
+      "description": "One weekly branch for all GitHub Actions bumps (digests, minor, patch, major)",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "github actions",
+      "groupSlug": "github-actions"
+    },
+    {
+      "description": "One weekly branch for the Ansible toolchain: pip tools, Galaxy collections and the Python version CI runs on",
+      "matchManagers": [
+        "pip_requirements",
+        "ansible-galaxy"
+      ],
+      "groupName": "ansible toolchain",
+      "groupSlug": "ansible-toolchain"
+    },
+    {
+      "description": "setup-python's python-version travels with the toolchain, not with the actions group",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepNames": [
+        "python"
+      ],
+      "groupName": "ansible toolchain",
+      "groupSlug": "ansible-toolchain"
+    },
+    {
+      "description": "Automerge non-major toolchain and Actions updates once the Lint workflow passes. automergeType=branch pushes the commit to main without opening a PR; Renovate opens a PR only if CI fails.",
+      "matchManagers": [
+        "github-actions",
+        "pip_requirements",
+        "ansible-galaxy"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pin",
+        "pinDigest"
+      ],
+      "automerge": true,
+      "automergeType": "branch"
+    },
+    {
+      "description": "ansible-core minors change behaviour and Python support; keep those as a reviewed PR (requirements.txt comment: bump the minor on purpose)",
       "matchManagers": [
         "pip_requirements"
       ],
-      "groupName": "ansible tooling"
+      "matchDepNames": [
+        "ansible-core"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor"
+      ],
+      "automerge": false,
+      "groupName": "ansible-core",
+      "groupSlug": "ansible-core"
+    },
+    {
+      "description": "Python: only offer versions the pinned ansible-core supports on the controller (2.22: 3.13-3.15). Raise this when ansible-core moves.",
+      "matchDepNames": [
+        "python"
+      ],
+      "allowedVersions": "<3.16"
+    },
+    {
+      "description": "Majors are never automerged; they arrive as a normal PR",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false
     }
-  ]
+  ],
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict"
 }
