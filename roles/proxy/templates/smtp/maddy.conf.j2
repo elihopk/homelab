@@ -18,9 +18,11 @@ auth.pass_table local_authdb {
 
 # Upstream: Resend (https://resend.com/docs/send-with-smtp). Username is literally "resend",
 # password is a Resend API key (vault: resend_api_key). Every From: must be @hopk.net,
-# the domain verified in Resend. Implicit TLS on 465 so the key never goes out unencrypted.
+# the domain verified in Resend. Port 587 + STARTTLS: maddy's target.smtp insists on STARTTLS
+# and refuses to send (or authenticate) without it, so the key never goes out unencrypted.
+# (tls://...:465 fails here with "TLS required but unsupported by downstream".)
 target.smtp relay_to_resend {
-    targets tls://smtp.resend.com:465
+    targets tcp://smtp.resend.com:587
     auth plain "resend" "{{ resend_api_key }}"
 }
 
