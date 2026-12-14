@@ -4,7 +4,7 @@
     "config:recommended",
     "helpers:pinGitHubActionDigests"
   ],
-  "description": "Opens PRs for container image tags in the role compose files (plain and Jinja). Images on a major tag (traefik:v3, authelia:4, ...) get a PR when a new major ships; Watchtower handles patch updates within that tag. Images on :latest can't be tracked by Renovate and are updated by Watchtower only. Also tracks the Traefik CrowdSec bouncer plugin version, plus requirements.txt (pip) and requirements.yml (Galaxy) through Renovate's built-in managers. GitHub Actions in .github/workflows are pinned to commit digests and kept current. Noise control: Renovate runs weekly; the Ansible toolchain (pip, Galaxy, CI Python) and GitHub Actions are each one grouped branch that merges itself straight to main once the Lint workflow passes, with no PR. A PR only appears if lint fails or the update is major. Container images, the CrowdSec plugin and ansible-core minor bumps stay manual PRs.",
+  "description": "Opens PRs for container image tags in the role compose files (plain and Jinja). Images on a major tag (traefik:v3, authelia:4, ...) get a PR when a new major ships; Watchtower handles patch updates within that tag. Images on :latest can't be tracked by Renovate and are updated by Watchtower only. Also tracks the Traefik CrowdSec bouncer plugin version, plus requirements.txt (pip) and requirements.yml (Galaxy) through Renovate's built-in managers. GitHub Actions in .github/workflows are pinned to commit digests and kept current. Noise control: Renovate runs weekly on Sunday mornings (patch day); the Ansible toolchain (pip, Galaxy, CI Python) and GitHub Actions are each one grouped branch that merges itself straight to main once the Lint workflow passes, with no PR. A PR only appears if lint fails or the update is major. Container images, the CrowdSec plugin and ansible-core minor bumps stay manual PRs.",
   "docker-compose": {
     "enabled": false
   },
@@ -110,7 +110,7 @@
     }
   ],
   "schedule": [
-    "before 6am on monday"
+    "before 6am on sunday"
   ],
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict"
