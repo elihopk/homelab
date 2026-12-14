@@ -1,0 +1,5 @@
+# UID of the Prometheus datasource made in the Grafana UI, used by the provisioned
+# SearXNG alert rule. Find it in the datasource's edit URL:
+#   https://grafana.hopk.net/connections/datasources/edit/<uid>
+# Left empty, the alert rule is not deployed.
+monitor_grafana_prometheus_uid: "deu4k77tnqw3kf"

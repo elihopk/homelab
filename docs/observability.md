@@ -50,12 +50,12 @@ flowchart LR
 ## Network exposure
 - **Prometheus** is published on `127.0.0.1:9090` only and runs without `--web.enable-lifecycle`, so nothing on the LAN can query it or shut it down. Grafana reaches it as `http://prometheus:9090`. For the UI: `ssh -L 9090:localhost:9090 mon@10.0.1.25`, then open `http://localhost:9090`.
 - **Loki** is not published. Other hosts push through `loki-gateway` (nginx) on `:3100`: HTTPS with a cert from the local CA, basic auth (user `alloy`, vault var `loki_push_password`), and only `/loki/api/v1/push` and `/ready` are allowed. Grafana and the monitor's own Alloy use `http://loki:3100` on the compose network.
-- Grafana gets provisioned datasources `Prometheus (provisioned)` and `Loki (provisioned)` that use those internal names. A datasource created in the UI that points at `10.0.1.25:9090` or `:3100` stops working; edit it to use `http://prometheus:9090` or `http://loki:3100`, or switch dashboards to the provisioned ones.
+- Grafana's Prometheus and Loki datasources are managed in the UI and must use the internal names `http://prometheus:9090` and `http://loki:3100` (the old `10.0.1.25:9090` / `:3100` addresses no longer work). The provisioned alert rule needs the Prometheus datasource's UID in `monitor_grafana_prometheus_uid` (`roles/monitor/defaults/main.yml`); find it in the URL of the datasource's edit page (`/connections/datasources/edit/<uid>`).
 
 ---
 
 ## Deployment
-- `monitor` role: Grafana, Prometheus, Loki, loki-gateway, Alloy, pve_exporter, Redis (Grafana remote cache) and Watchtower in one compose project; Grafana datasources and alerts are provisioned.
+- `monitor` role: Grafana, Prometheus, Loki, loki-gateway, Alloy, pve_exporter, Redis (Grafana remote cache) and Watchtower in one compose project; Grafana alerts are provisioned (datasources are managed in the UI).
 - `vm` and `docker` roles install node_exporter and cAdvisor; the `exporters` play in `services.yml` installs node_exporter and smartctl_exporter on the hypervisors; `db` installs postgres_exporter.
 - The `rsyslog` play in `services.yml` applies `templates/rsyslog.conf.j2` to every non-Docker host except the router.
 

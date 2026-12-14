@@ -69,18 +69,25 @@
         group: 994
       notify: Restart compose stack
 
-    - name: Render Grafana Provisioning
+    # Datasources are managed in the Grafana UI; only alert rules are provisioned.
+    # The alert rule needs the UID of the UI-managed Prometheus datasource
+    # (monitor_grafana_prometheus_uid); without it the rule is left out.
+    - name: Render SearXNG Alert Rule
       ansible.builtin.template:
-        src: "grafana/provisioning/{{ item }}.j2"
-        dest: "/home/{{ ansible_user }}/monitor/grafana/provisioning/{{ item }}"
+        src: "grafana/provisioning/alerting/searxng.yml.j2"
+        dest: "/home/{{ ansible_user }}/monitor/grafana/provisioning/alerting/searxng.yml"
         force: true
         mode: "0644"
         owner: 472
         group: 472
-      loop:
-        - "datasources/prometheus-provisioned.yml"
-        - "datasources/loki-provisioned.yml"
-        - "alerting/searxng.yml"
+      when: monitor_grafana_prometheus_uid | length > 0
+      notify: Restart compose stack
+
+    - name: Remove SearXNG Alert Rule (No Prometheus UID Set)
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/monitor/grafana/provisioning/alerting/searxng.yml"
+        state: absent
+      when: monitor_grafana_prometheus_uid | length == 0
       notify: Restart compose stack
 
     # ---------- Loki push gateway (nginx: HTTPS + basic auth) ----------

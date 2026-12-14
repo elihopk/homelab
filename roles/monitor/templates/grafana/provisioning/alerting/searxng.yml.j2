@@ -31,7 +31,7 @@ groups:
             relativeTimeRange:
               from: 3600
               to: 0
-            datasourceUid: prometheus-provisioned
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
             model:
               refId: A
               expr: delta(searxng_engines_reliability_total[1h])
