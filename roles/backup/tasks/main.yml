@@ -122,18 +122,24 @@
         owner: root
         group: root
 
-    - name: Download borgmatic Service
-      ansible.builtin.get_url:
-        url: https://raw.githubusercontent.com/borgmatic-collective/borgmatic/refs/heads/main/sample/systemd/borgmatic.service
-        dest: /etc/systemd/system/borgmatic.service
+    # Vendored copies of borgmatic's sample units (roles/backup/files), so they only
+    # change with this repo. The timer runs at 4 AM Eastern; borgmatic.service has
+    # OnFailure=borgmatic-notify-failure.service, which mails the owner.
+    - name: Install borgmatic Units
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
         mode: "0644"
         owner: root
         group: root
+      loop:
+        - borgmatic.service
+        - borgmatic.timer
 
-    - name: Download borgmatic Timer
-      ansible.builtin.get_url:
-        url: https://raw.githubusercontent.com/borgmatic-collective/borgmatic/refs/heads/main/sample/systemd/borgmatic.timer
-        dest: /etc/systemd/system/borgmatic.timer
+    - name: Install borgmatic Failure Mail Unit
+      ansible.builtin.template:
+        src: borgmatic-notify-failure.service.j2
+        dest: /etc/systemd/system/borgmatic-notify-failure.service
         mode: "0644"
         owner: root
         group: root
@@ -160,8 +166,11 @@
       notify:
         - Systemd daemon-reload
 
+    # daemon_reload here, not only via the handler: handlers run at the end of the play,
+    # after this restart, so unit/drop-in changes would otherwise load a run late.
     - name: Start and Enable borgmatic Timer
       ansible.builtin.systemd_service:
         name: borgmatic.timer
         state: restarted
         enabled: true
+        daemon_reload: true

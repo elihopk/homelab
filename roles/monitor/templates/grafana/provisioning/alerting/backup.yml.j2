@@ -21,12 +21,13 @@ groups:
             datasourceUid: {{ monitor_grafana_prometheus_uid }}
             model:
               refId: A
-              # Hours since the last success. If the metric is missing entirely
-              # (backup VM or node_exporter down, or no success since this was
-              # deployed), it counts as stale only once it has been gone for 26h.
+              # Hours since the last success, using the newest sample in the last
+              # 7 days so a gap in scraping (VM reboot, node_exporter restart)
+              # doesn't hide it. No sample at all in 7 days (timestamp file never
+              # written or deleted) returns 999, so missing data counts as stale.
               expr: >-
-                (time() - borgmatic_last_success_timestamp_seconds) / 3600
-                or on() (absent_over_time(borgmatic_last_success_timestamp_seconds[26h]) * 27)
+                (time() - max(max_over_time(borgmatic_last_success_timestamp_seconds[7d]))) / 3600
+                or on() vector(999)
               instant: true
           - refId: C
             datasourceUid: __expr__
@@ -39,14 +40,14 @@ groups:
                     type: gt
                     params: [26]
         for: 0s
-        # No data = metric missing for less than 26h: not stale yet.
-        noDataState: OK
+        # The query always returns a value (999 when the metric is missing).
+        noDataState: Alerting
         execErrState: Error
         labels:
           service: backup
         annotations:
 {% raw %}
-          summary: "No successful borgmatic backup for over 26 hours ({{ $values.A }}h; 27 means no data from the backup VM for 26h)"
+          summary: "No successful borgmatic backup for over 26 hours ({{ $values.A }}h; 999 means no success timestamp from the backup VM in 7 days)"
 {% endraw %}
           description: "Check on backup: systemctl status borgmatic.timer; journalctl -u borgmatic"
         notification_settings:

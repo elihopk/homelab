@@ -1,0 +1,13 @@
+# Based on borgmatic's sample/systemd/borgmatic.timer. Local change: 4 AM Eastern instead
+# of OnCalendar=daily (midnight UTC on the VM = 7 PM Eastern, which collided with evening
+# deploys and reboots). The time zone in the spec keeps it at 4 AM across DST.
+[Unit]
+Description=Run borgmatic backup
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 America/New_York
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

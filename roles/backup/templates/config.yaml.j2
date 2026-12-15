@@ -684,9 +684,9 @@ commands:
           - {{ rsync }} --exclude redis {{ at('proxy') }}:{{ hostvars['proxy'].config_dest }} /backup/
           - {{ rsync }} {{ at('vaultwarden') }}:{{ hostvars['vaultwarden'].config_dest }} /backup/
           - {{ rsync }} {{ at('budget') }}:{{ hostvars['budget'].config_dest }} /backup/
-          - {{ ssh }} {{ at('owncloud') }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml stop"
-          - {{ rsync }} {{ at('owncloud') }}:{{ hostvars['owncloud'].config_dest }} /backup/
-          - {{ ssh }} {{ at('owncloud') }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml start"
+          # One command so oCIS is always started again, even if the stop or rsync fails
+          # (an error in an everything hook skips the error hooks).
+          - {{ ssh }} {{ at('owncloud') }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml stop" && {{ rsync }} {{ at('owncloud') }}:{{ hostvars['owncloud'].config_dest }} /backup/; rc=$?; {{ ssh }} {{ at('owncloud') }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml start" || rc=1; exit $rc
           - {{ rsync }} {{ at('resume') }}:{{ hostvars['resume'].config_dest }} /backup/
           - {{ rsync }} --exclude cache {{ at('search') }}:{{ hostvars['search'].config_dest }} /backup/
           - {{ rsync }} {{ at('misc') }}:{{ hostvars['misc'].config_dest }} /backup/
@@ -712,9 +712,10 @@ commands:
           - {{ ssh }} {{ at('budget') }} "sudo rm {{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.bak.sqlite"
 
     # Dead man's switch: record each successful create for node_exporter's textfile
-    # collector. Grafana emails when it is older than 26h (alerting/backup.yml), which
-    # also catches a timer that stopped firing, where no error mail would be sent.
-    - after: everything
+    # collector. Grafana emails when it is older than 26h or missing (alerting/backup.yml),
+    # which also catches a timer that stopped firing. Action scope, so `finish` means the
+    # create itself succeeded.
+    - after: action
       when:
           - create
       states:
@@ -722,12 +723,9 @@ commands:
       run:
           - 'printf ''# HELP borgmatic_last_success_timestamp_seconds Unix time of the last successful borgmatic create.\n# TYPE borgmatic_last_success_timestamp_seconds gauge\nborgmatic_last_success_timestamp_seconds %s\n'' "$(date +%s)" > /var/lib/node_exporter/borgmatic.prom.tmp && mv /var/lib/node_exporter/borgmatic.prom.tmp /var/lib/node_exporter/borgmatic.prom'
 
-    # Don't leave ownCloud down if the backup fails between stop and start.
-    - after: error
-      run:
-          # Failure mail through the maddy relay (roles/mail_relay provides sendmail).
-          - 'printf ''To: {{ owner_email }}\nSubject: [borgmatic] Backup FAILED on {{ inventory_hostname }}\n\nborgmatic failed:\n%s\n\nDetails: journalctl -u borgmatic on {{ inventory_hostname }}\n'' {error} | /usr/sbin/sendmail -t'
-          - {{ ssh }} {{ at('owncloud') }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml start"
+    # Failure mail: borgmatic.service has OnFailure=borgmatic-notify-failure.service
+    # (roles/backup/templates), which covers every failure. An `after: error` hook would not:
+    # errors in `everything` hooks (all the pulls above) never trigger error hooks.
 
     - after: everything
       when:

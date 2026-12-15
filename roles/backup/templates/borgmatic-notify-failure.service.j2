@@ -1,0 +1,9 @@
+# Started by OnFailure= in borgmatic.service. Mails the end of the failed run's journal
+# to the owner through msmtp and the maddy relay. The To: header must be a real address:
+# msmtp only applies /etc/aliases to the envelope, and Resend rejects "To: root".
+[Unit]
+Description=Email the owner that borgmatic failed
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c '{ printf "To: {{ owner_email }}\nSubject: [borgmatic] Backup FAILED on %H\n\nborgmatic.service failed on %H. Last 60 journal lines:\n\n"; journalctl -u borgmatic.service -n 60 --no-pager; } | /usr/sbin/sendmail -t'
