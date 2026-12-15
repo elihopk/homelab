@@ -1,0 +1,73 @@
+{# Compose interpolates "$", so secrets are escaped ($ -> $$) and JSON-quoted (valid YAML). #}
+{% macro secret(value) %}{{ (value | string | replace('$', '$$')) | to_json }}{% endmacro %}
+services:
+  # ---------------------------------------------------------------- Mealie (mealie.hopk.net)
+  mealie:
+    image: ghcr.io/mealie-recipes/mealie:latest
+    container_name: mealie
+    restart: unless-stopped
+    extra_hosts:
+      # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
+      - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
+      # OIDC discovery/token calls go straight to Traefik instead of hairpinning through the WAN IP.
+      - "auth.hopk.net:{{ hostvars['proxy'].ansible_host }}"
+      # db1's cert has DNS:db1, so verify-full checks the name rather than a bare IP.
+      - "db1:{{ hostvars['db1'].ansible_host }}"
+    # No host port: tls-sidecar serves it over HTTPS on 9000.
+    expose:
+      - "9000"
+    volumes:
+      - ./apps/mealie:/app/data
+      - ./certs/ca.crt:/certs/ca.crt:ro
+    environment:
+      PUID: "1000"
+      PGID: "994"
+      TZ: America/New_York
+      BASE_URL: https://mealie.hopk.net
+
+      # -- Sign-up / login --
+      # No public sign-up and no password login: accounts come only from Authelia (OIDC).
+      ALLOW_SIGNUP: "false"
+      ALLOW_PASSWORD_LOGIN: "false"
+
+      # -- Database (Postgres on db1, TLS verify-full against the local CA) --
+      DB_ENGINE: postgres
+      POSTGRES_URL_OVERRIDE: {{ secret('postgresql://' ~ postgres_dbs.mealie.user ~ ':' ~ postgres_dbs.mealie.password ~ '@db1:5432/mealie?sslmode=verify-full&sslrootcert=/certs/ca.crt') }}
+
+      # -- Email (maddy relay on the proxy, STARTTLS with the Let's Encrypt cert) --
+      SMTP_HOST: smtp.hopk.net
+      SMTP_PORT: "587"
+      SMTP_AUTH_STRATEGY: TLS
+      SMTP_FROM_NAME: Mealie
+      SMTP_FROM_EMAIL: mealie@hopk.net
+      SMTP_USER: relay@hopk.net
+      SMTP_PASSWORD: {{ secret(smtp_relay_password) }}
+
+      # -- OIDC (Authelia, client "mealie" in roles/proxy/templates/authelia/config/configuration.yml.j2) --
+      OIDC_AUTH_ENABLED: "true"
+      OIDC_PROVIDER_NAME: Authelia
+      OIDC_CONFIGURATION_URL: https://auth.hopk.net/.well-known/openid-configuration
+      OIDC_CLIENT_ID: mealie
+      OIDC_CLIENT_SECRET: {{ secret(mealie_oidc_client_secret) }}
+      # Accounts are created on first OIDC login, but only for Authelia users in one of these groups.
+      OIDC_SIGNUP_ENABLED: "true"
+      OIDC_USER_GROUP: mealie
+      OIDC_ADMIN_GROUP: admin
+      # Password login is off, so skip Mealie's login page and go straight to Authelia.
+      OIDC_AUTO_REDIRECT: "true"
+      OIDC_REMEMBER_ME: "true"
+
+  # HTTPS front for the apps above, which can't serve TLS themselves (one port per app).
+  tls-sidecar:
+    image: nginx:1-alpine
+    container_name: tls-sidecar
+    restart: unless-stopped
+    depends_on:
+      - mealie
+    ports:
+{% for app in misc_apps %}
+      - "{{ app.sidecar_port }}:{{ app.sidecar_port }}"
+{% endfor %}
+    volumes:
+      - ./tls-sidecar/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/certs:ro

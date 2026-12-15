@@ -58,6 +58,7 @@ subgraph VIRT1["🟧 virt1 • 10.0.1.1 • Proxmox (cluster hopknet)"]
   OPN["🛡️ <b>OPNsense</b><br/>VMID 101 • 10.0.1.254 / 10.0.2.254<br/>2 Cores • 4GB RAM • 20GB Disk<br/>Suricata IPS • Unbound (DoT to Quad9) • WireGuard<br/>CrowdSec agent + firewall bouncer"]
   V1_PROXY["🖥️ <b>proxy</b><br/>VMID 102 • 10.0.1.11<br/>2 Cores • 2GB RAM • 30GB Disk<br/>Docker - Traefik, Authelia, CrowdSec LAPI, Redis,<br/>maddy SMTP relay, traefik-certs-dumper"]
   V1_BACKUP["💾 <b>backup</b><br/>VMID 103 • 10.0.1.12<br/>2 Cores • 2GB RAM • 100GB Disk<br/>Bare Metal - borg, borgmatic (pulls via rsync)"]
+  V1_MISC["🧺 <b>misc</b><br/>VMID 104 • 10.0.1.29<br/>2 Cores • 4GB RAM • 50GB Disk<br/>Docker - one-off apps: Mealie, nginx TLS sidecar"]
 end
 style VIRT1 fill:#fff4e8,stroke:#d97a00,stroke-width:2px
 style OPN fill:#ffe9db,stroke:#cc5200,stroke-width:2px
@@ -99,14 +100,17 @@ flowchart LR
   traefik --> cs{"CrowdSec bouncer plugin"}
   cs -->|"chain-authelia routers"| authelia["Authelia<br/>forwardAuth, 2FA"]
   cs -->|"plex, request, oc, office"| direct(("no SSO"))
+  cs -->|"oc"| oidc(("app login via<br/>Authelia OIDC"))
   authelia --> backends
   direct --> backends
+  oidc --> backends
   subgraph backends["Backends over HTTPS (local CA)"]
     media["media1<br/>Plex, *arr, SABnzbd,<br/>Deluge, Tautulli, Seerr"]
     vw["vaultwarden"]
     budget["budget (Actual)"]
     oc["owncloud<br/>oCIS + Collabora"]
     resume["resume"]
+    misc["misc (Mealie)"]
     search["search (SearXNG)"]
     grafana["monitor (Grafana)"]
     pve["virt1 Proxmox UI"]
@@ -117,7 +121,7 @@ flowchart LR
   opn -.->|"HTTPS :8080"| lapi
 ```
 
-Authelia's default policy is `deny`. Most hosts need the `admin` group with two-factor; API paths that apps and mobile clients call (`/api`, Vaultwarden's sync endpoints and similar) are bypassed, and `resume` and `search` are open from inside `10.0.0.0/8`. See [docs/security.md](docs/security.md) and [docs/backend-tls.md](docs/backend-tls.md).
+Authelia's default policy is `deny`. Most hosts need the `admin` group with two-factor; API paths that apps and mobile clients call (`/api`, Vaultwarden's sync endpoints and similar) are bypassed, and `resume` and `search` are open from inside `10.0.0.0/8`. ownCloud has no forward-auth: it logs users in through Authelia's OpenID Connect provider (two-factor). Mealie, Grafana, Radarr, Actual Budget, Reactive Resume and Proxmox keep forward-auth and also use Authelia OIDC for their own login, so there's only one sign-in. See [docs/security.md](docs/security.md) and [docs/backend-tls.md](docs/backend-tls.md).
 
 ---
 
@@ -157,7 +161,7 @@ flowchart TD
   prelude["prelude.yml<br/>SSH pre-warm, CA + host certs"] --> svc
   svc["services.yml"]
   svc2 -.-> svc
-  svc --> s1["exporters on hypervisors"] --> s2["db"] --> s3["media, proxy, vaultwarden, backup,<br/>owncloud, budget, resume, search, monitor"] --> s4["rsyslog, unattended upgrades + mail relay,<br/>backup keys"] --> s5["compose up (all docker hosts)"] --> s6["firewall"] --> s7["SSH hardening"]
+  svc --> s1["exporters on hypervisors"] --> s2["db"] --> s3["media, proxy, vaultwarden, backup,<br/>owncloud, budget, resume, search, misc, monitor"] --> s4["rsyslog, unattended upgrades + mail relay,<br/>backup keys"] --> s5["compose up (all docker hosts)"] --> s6["firewall"] --> s7["SSH hardening"]
 ```
 
 - **`deploy-homelab.yml`**: full bootstrap. Creates the local CA and Proxmox API certs, switches Proxmox to the no-subscription repos, upgrades it, forms the cluster when there is more than one node, imports the Debian 13 cloud image as a UEFI/q35 template on each node, clones and configures the VMs, then runs `services.yml`. Re-running it is safe: existing VMs are not re-cloned and keep their SSH host keys (pass `-e deploy_reconfigure_existing_vms=true` to re-apply cloud-init settings on purpose).
@@ -176,6 +180,7 @@ Each service play is tagged (`db`, `media`, `proxy`, ...), so `--tags` and `--li
 | `vm` | Base packages (rsync, sqlite3, qemu-guest-agent) and node_exporter on every VM. |
 | `docker` | Docker CE, cAdvisor (port 8085), and the per-host Alloy + Watchtower stack; owns the `Restart compose stack` handler. |
 | `pki` | Local CA on the control node, host certs (plus `.pkcs8.key`, `.fullchain.crt`, `.pfx`) with auto-renewal, CA trust on every host, CA-signed pveproxy cert. |
+| `proxmox_sso` | Proxmox web UI login through Authelia (OpenID realm `authelia`, admin accounts). |
 | `firewall` | nftables host firewall (own table, own systemd unit) with an SSH-checked automatic rollback. |
 | `unattended_upgrades` | Daily Debian security updates; VMs reboot at 04:00 when needed (not media1 or the hypervisors). |
 | `mail_relay` | msmtp as `sendmail` on VMs, relaying through maddy on the proxy. |
@@ -186,6 +191,7 @@ Each service play is tagged (`db`, `media`, `proxy`, ...), so `--tags` and `--li
 | `vaultwarden` | Vaultwarden, serving TLS itself. |
 | `budget` | Actual Budget with a CA-signed cert. |
 | `resume` | Reactive Resume behind an nginx TLS sidecar. |
+| `misc` | Shared VM for one-off apps (`misc_apps`); currently Mealie (Postgres, OIDC via Authelia) behind an nginx TLS sidecar. |
 | `search` | SearXNG (Granian TLS, metrics) with Valkey. |
 | `monitor` | Grafana, Prometheus, Loki behind an HTTPS/basic-auth push gateway, Alloy syslog receiver, pve_exporter, provisioned datasources and alerts, Watchtower. |
 | `backup` | borg + borgmatic (pipx), pull-based backups to a Hetzner Storage Box, pinned host keys, router `config.xml` pull, failure mail. |
@@ -197,7 +203,7 @@ More detail: [docs/roles.md](docs/roles.md).
 
 ## Configuration
 
-- **Inventory (`hosts`)**: groups `proxmox_servers`, `db_servers`, `media_servers`, `infrastructure` (backup, proxy, owncloud, monitor), `misc` (vaultwarden, budget, resume, search), plus `docker` (every host running containers), `vms` (everything Proxmox clones) and `opnsense`. Each VM sets its `proxmox_host`, `vmid`, CPU, RAM and disk; `deploy-homelab.yml` builds the VMs from these.
+- **Inventory (`hosts`)**: groups `proxmox_servers`, `db_servers`, `media_servers`, `infrastructure` (backup, proxy, owncloud, monitor), `apps` (vaultwarden, budget, resume, search, misc), plus `docker` (every host running containers), `vms` (everything Proxmox clones) and `opnsense`. Each VM sets its `proxmox_host`, `vmid`, CPU, RAM and disk; `deploy-homelab.yml` builds the VMs from these.
 - **Variables**: `group_vars/all/config_vars.yml` holds non-secret settings (owner, CrowdSec allowlist, gateway, borg repo, SSH public key, router address). `group_vars/all/secrets.yml` (Ansible Vault) holds passwords, API keys and the `postgres_dbs` map. Ansible loads both for every play.
 - **Router exclusion**: every play that targets `all` uses `all:!opnsense`; only the SSH pre-warm and `opnsense.yml` touch the router.
 

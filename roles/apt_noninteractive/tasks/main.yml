@@ -1,0 +1,30 @@
+# Applies to every apt run on the host: Ansible, unattended-upgrades and manual apt.
+# Changed config files keep the local version (we manage them), new ones get the default.
+# Runs before any package task (first dependency of roles/vm, first role on hypervisors).
+- name: Become Block
+  become: true
+  block:
+    - name: Keep Local Config Files on dpkg Upgrades
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/90homelab-noninteractive
+        content: |
+          // Managed by Ansible (roles/apt_noninteractive)
+          Dpkg::Options {
+             "--force-confdef";
+             "--force-confold";
+          };
+        mode: "0644"
+        owner: root
+        group: root
+
+    # sshd_config (and a few others) are handled by ucf, which ignores the dpkg options
+    # above and asks "install the package maintainer's version?". Always keep ours.
+    - name: Keep Local Config Files on ucf Upgrades
+      ansible.builtin.lineinfile:
+        path: /etc/ucf.conf
+        regexp: '^#?\s*conf_force_conffold='
+        line: conf_force_conffold=YES
+        create: true
+        mode: "0644"
+        owner: root
+        group: root

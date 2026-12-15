@@ -5,6 +5,8 @@ directives:
     - "'self'"
     - "blob:"
     - "https://raw.githubusercontent.com/owncloud/awesome-ocis/"
+    # Authelia: OIDC discovery, token and userinfo calls from ownCloud Web.
+    - "https://auth.hopk.net/"
   default-src:
     - "'none'"
   font-src:
@@ -17,6 +19,8 @@ directives:
     - "blob:"
     - "https://embed.diagrams.net/"
     - "https://office.hopk.net/"
+    # Authelia: silent token renew iframe.
+    - "https://auth.hopk.net/"
   img-src:
     - "'self'"
     - "data:"

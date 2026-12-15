@@ -18,6 +18,7 @@ flowchart LR
   vaultwarden --> vm & docker
   budget --> vm & docker
   resume --> vm & docker
+  misc --> vm & docker
   search --> vm & docker
   monitor --> vm & docker
   docker -.->|include_role| cadvisor["prometheus.prometheus<br/>cadvisor"]
@@ -36,6 +37,7 @@ flowchart LR
 | `vm` | every VM (dependency) | rsync, sqlite3, qemu-guest-agent; node_exporter. |
 | `docker` | `docker` group (dependency) | Docker CE from Docker's apt repo, user in the `docker` group, cAdvisor on port 8085. On every docker host except monitor, an `alloy` compose project with Alloy (logs → Loki gateway) and Watchtower (email notifications through maddy). Owns the `Restart compose stack` and `Restart alloy stack` handlers that service roles notify. |
 | `pki` | all hosts except the router (`prelude.yml`, `deploy-homelab.yml`) | `ca.yml`: local CA in `pki/` on the control node. `issue.yml`: a cert per host in `pki_cert_hosts` with IP + name + `pki_extra_sans`, re-issued when SANs change or within 30 days of expiry, plus `.pkcs8.key`, `.fullchain.crt` and `.pfx`. `trust.yml`: CA in every host's trust store. `install.yml`: copies cert files into a service's directory. `proxmox.yml`: CA-signed pveproxy cert. |
+| `proxmox_sso` | proxmox_servers (`services.yml`, tag `proxmox_sso`) | Proxmox OpenID realm `authelia` (Authelia client `proxmox`, username claim `preferred_username`, no autocreate), `<user>@authelia` accounts with `Administrator` on `/` for `proxmox_sso_admins`, and an `/etc/hosts` pin of `auth.hopk.net` to the proxy. Realm/users are cluster-wide, so those tasks run once. Only creates a missing realm: rotate the secret with `pveum realm modify authelia --client-key ...`. |
 | `firewall` | all hosts except the router | nftables table `inet homelab_fw`, loaded by `homelab-firewall.service`, applied with a rollback timer (see operations.md). |
 | `unattended_upgrades` | all hosts except the router | Debian-Security only, daily; VMs reboot at 04:00 if needed (not media1, not hypervisors); mail on error. |
 | `mail_relay` | VMs | msmtp + msmtp-mta as `sendmail`, relaying to maddy on the proxy (`smtp.hopk.net:587`, STARTTLS, `relay@hopk.net`); root's mail goes to the owner. |
@@ -63,6 +65,7 @@ flowchart LR
 | `vaultwarden` | vaultwarden | Vaultwarden with Rocket TLS (full chain + PKCS#8 key), Postgres backend. |
 | `budget` | budget | Actual Budget serving the local-CA cert on 5006. |
 | `resume` | resume | Reactive Resume v6 (Postgres, SMTP via the relay) behind an nginx TLS sidecar on 3000. |
+| `misc` | misc | Shared VM for one-off apps, listed in `misc_apps` (`defaults/main.yml`, which also has the steps to add one). One nginx `tls-sidecar` with a port per app; data under `config_dest/<app>`. Currently Mealie on 9000: Postgres on db1 (verify-full), SMTP via the relay, OIDC login through Authelia (client `mealie`), sign-up and password login off. |
 | `search` | search | SearXNG (Granian TLS on 8080, metrics endpoint) with Valkey. |
 | `monitor` | monitor | Grafana (HTTPS, Postgres, Redis remote cache), Prometheus v3 (localhost only, 30 days / 10 GB), Loki 3 behind `loki-gateway`, Alloy (Docker logs + syslog on 1514), pve_exporter, provisioned datasources and the SearXNG alert, Watchtower. |
 

@@ -6,13 +6,13 @@ description: "Drop already-authenticated traffic from HopkNET apps that looks li
 # Actual Budget has its own file (actual-budget.yaml).
 filter: >-
   evt.Meta.service == 'http' && evt.Meta.log_type in ['http_access-log', 'http_error-log']
-  && evt.Meta.traefik_router_name matches '^(virt|monitor|search|radarr|sonarr|prowlarr|plex|ocis)-https@'
+  && evt.Meta.traefik_router_name matches '^(virt|monitor|search|radarr|sonarr|prowlarr|plex|ocis|mealie)-https@'
 whitelist:
   reason: "HopkNET app (authenticated)"
   expression:
-    # Proxmox, Grafana, SearXNG: two_factor in Authelia with no public bypass paths, so a
+    # Proxmox, Grafana, SearXNG, Mealie: two_factor in Authelia with no public bypass paths, so a
     # 2xx/304 is a logged-in user. Proxmox's UI polls many distinct /api2/json/... paths.
-    - evt.Meta.traefik_router_name matches '^(virt|monitor|search)-https@' && (evt.Meta.http_status matches '^2[0-9][0-9]$' || evt.Meta.http_status == '304')
+    - evt.Meta.traefik_router_name matches '^(virt|monitor|search|mealie)-https@' && (evt.Meta.http_status matches '^2[0-9][0-9]$' || evt.Meta.http_status == '304')
     # *arr APIs bypass Authelia for nzb360 but require an API key (401 without one), so a
     # 2xx under /api/ means a valid key. Bad keys (401) still count toward brute force.
     - >-

@@ -77,6 +77,17 @@
         - /home/{{ ansible_user }}/traefik
         - /home/{{ ansible_user }}/smtp
 
+    # Authelia's OIDC provider signs tokens with this key (roles/proxy/defaults/main.yml).
+    - name: Create Authelia OIDC Signing Key
+      community.crypto.openssl_privatekey:
+        path: "{{ proxy_authelia_oidc_jwks_key_path }}"
+        type: RSA
+        size: 4096
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      run_once: true
+
     # Authelia trusts certs in /config/certificates (certificates_directory), for Postgres TLS.
     - name: Install Local CA for Authelia
       ansible.builtin.copy:
@@ -266,6 +277,7 @@
         - authelia/config/configuration.yml.j2
         - authelia/config/users_database.yml.j2
         - authelia/secrets/JWT_SECRET.j2
+        - authelia/secrets/OIDC_HMAC_SECRET.j2
         - authelia/secrets/POSTGRES_PASSWORD.j2
         - authelia/secrets/SESSION_SECRET.j2
         - authelia/secrets/STORAGE_ENCRYPTION_KEY.j2

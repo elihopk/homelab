@@ -13,6 +13,7 @@ nothing between the proxy and a service crosses the shared LAN in clear text.
 | Plex | media1:32400 | Native custom cert (`.pfx`), Traefik sends SNI `plex.hopk.net` |
 | Bazarr / Seerr | media1:6767 / 5055 | nginx `tls-sidecar` (apps can't serve TLS) |
 | Reactive Resume | resume:3000 | nginx `tls-sidecar` (app can't serve TLS) |
+| Mealie | misc:9000 | nginx `tls-sidecar` (app can't serve TLS) |
 | Vaultwarden | vaultwarden:8000 | Native (`ROCKET_TLS`) |
 | oCIS | owncloud:9200 | Native (`PROXY_TLS`) |
 | Collabora | owncloud:9980 | Native |

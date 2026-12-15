@@ -1,0 +1,8 @@
+galaxy_info:
+  author: Eli Hopkins
+  description: Keep every apt/dpkg run non-interactive (keep local config files, no prompts)
+  license: ""
+  min_ansible_version: ""
+  platforms: []
+
+dependencies: []

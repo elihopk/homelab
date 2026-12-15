@@ -11,4 +11,5 @@ galaxy_info:
     - kvm
 
 dependencies:
+  - role: apt_noninteractive
   - role: prometheus.prometheus.node_exporter

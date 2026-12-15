@@ -11,7 +11,12 @@ deluge_wireguard_endpoint: "146.70.137.146:1443"
 
 backup_borg_repo: "ssh://u456419@u456419.your-storagebox.de:23/./hopknet/borg"
 
-ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEKJxTN4W7Jxg+UTpu/6MujTQNKFZnw/PxY458Cdz+4D ehopkins@ewh-Desktop"
+# Public halves of Eli's two YubiKey (FIDO2 sk) SSH keys, read from the control node.
+# Every VM gets exactly these (cloud-init on new VMs, authorized_keys in services.yml),
+# plus the backup VM's key limited to the backup IP. Any other key is removed.
+ssh_public_keys:
+  - "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'HOME') + '/.ssh/id_ed25519_sk_yubi_a.pub') }}"
+  - "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'HOME') + '/.ssh/id_ed25519_sk_yubi_c.pub') }}"
 
 # OPNsense router (roles/opnsense, opnsense.yml)
 opnsense_host: "10.0.2.254"

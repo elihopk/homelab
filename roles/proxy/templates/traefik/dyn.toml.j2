@@ -239,6 +239,20 @@
       middlewares = ["chain-authelia"]
       [http.routers.resume-https.tls]
 
+    # Mealie (misc VM). Authelia forward-auth first (nothing loads before it), then Mealie's own
+    # login through Authelia's OIDC provider.
+    [http.routers.mealie]
+      rule = "Host(`mealie.hopk.net`)"
+      entryPoints = ["http"]
+      middlewares = ["https-redirect"]
+      service = "mealie"
+    [http.routers.mealie-https]
+      rule = "Host(`mealie.hopk.net`)"
+      entryPoints = ["https"]
+      service = "mealie"
+      middlewares = ["chain-authelia"]
+      [http.routers.mealie-https.tls]
+
     # Search
     [http.routers.search]
       rule = "Host(`search.hopk.net`)"
@@ -331,6 +345,10 @@
     [http.services.resume.loadBalancer]
       [[http.services.resume.loadBalancer.servers]]
         url = "https://{{ hostvars['resume'].ansible_host }}:3000"
+
+    [http.services.mealie.loadBalancer]
+      [[http.services.mealie.loadBalancer.servers]]
+        url = "https://{{ hostvars['misc'].ansible_host }}:9000"
 
     [http.services.search.loadBalancer]
       [[http.services.search.loadBalancer.servers]]

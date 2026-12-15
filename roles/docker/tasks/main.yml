@@ -50,6 +50,27 @@
           - docker-compose-plugin
         state: present
 
+    # Cap container logs (json-file grows without limit by default and keeps appending
+    # small writes to disk). Alloy reads logs through the Docker API, so the driver stays
+    # json-file. Log options are fixed when a container is created: existing containers
+    # pick up the cap on their next recreate (a changed config, a Watchtower update, or
+    # `docker compose up -d --force-recreate`).
+    - name: Configure Docker Log Rotation
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        content: |
+          {
+            "log-driver": "json-file",
+            "log-opts": {
+              "max-size": "10m",
+              "max-file": "3"
+            }
+          }
+        mode: "0644"
+        owner: root
+        group: root
+      notify: Restart docker
+
     - name: Add User to docker group
       ansible.builtin.user:
         name: "{{ ansible_user }}"

@@ -1,0 +1,26 @@
+services:
+  budget:
+    image: docker.io/actualbudget/actual-server:latest
+    container_name: budget
+    environment:
+      - ACTUAL_HTTPS_KEY=/data/selfhost.key
+      - ACTUAL_HTTPS_CERT=/data/selfhost.crt
+      - DEBUG=actual:config
+      - PUID=1000
+      - PGID=994
+      - TZ=America/New_York
+      # Sign in through Authelia (client "actual-budget" in roles/proxy/defaults/main.yml). The first
+      # OpenID login becomes the server owner. The secret file is written by roles/budget/tasks.
+      - ACTUAL_OPENID_DISCOVERY_URL=https://auth.hopk.net
+      - ACTUAL_OPENID_CLIENT_ID=actual-budget
+      - ACTUAL_OPENID_CLIENT_SECRET_FILE=/data/openid_client_secret
+      - ACTUAL_OPENID_SERVER_HOSTNAME=https://budget.hopk.net
+      - ACTUAL_OPENID_AUTH_METHOD=oauth2
+    # OIDC discovery/token calls go straight to Traefik instead of hairpinning through the WAN IP.
+    extra_hosts:
+      - "auth.hopk.net:{{ hostvars['proxy'].ansible_host }}"
+    ports:
+      - '5006:5006'
+    volumes:
+      - ./actual:/data
+    restart: unless-stopped

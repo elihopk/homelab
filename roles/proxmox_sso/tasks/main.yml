@@ -1,0 +1,74 @@
+# pveproxy calls the issuer for discovery and tokens. Pin it to the proxy like the VMs do,
+# instead of hairpinning through the WAN IP.
+- name: Pin auth.hopk.net to the Proxy
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '\sauth\.hopk\.net$'
+    line: "{{ hostvars['proxy'].ansible_host }} auth.hopk.net"
+    owner: root
+    group: root
+    mode: "0644"
+
+# Only created when missing, so a later secret rotation needs
+# `pveum realm modify authelia --client-key <secret>` (docs/operations.md).
+# root@pam keeps working as the break-glass login.
+- name: Create Authelia OpenID Realm
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if pveum realm list --output-format json \
+        | perl -MJSON::PP -0e 'exit !grep { $_->{realm} eq $ARGV[0] } @{decode_json(<STDIN>)}' '{{ proxmox_sso_realm }}'; then
+      echo unchanged
+    else
+      pveum realm add {{ proxmox_sso_realm }} --type openid \
+        --issuer-url {{ proxmox_sso_issuer }} \
+        --client-id {{ proxmox_sso_client_id }} \
+        --client-key "$CLIENT_SECRET" \
+        --username-claim preferred_username \
+        --scopes 'openid profile email' \
+        --autocreate 0 \
+        --comment 'Authelia SSO'
+      echo changed
+    fi
+  args:
+    executable: /bin/bash
+  environment:
+    CLIENT_SECRET: "{{ proxmox_oidc_client_secret }}"
+  register: proxmox_sso_realm_result
+  changed_when: "'changed' in proxmox_sso_realm_result.stdout"
+  no_log: true
+  run_once: true
+
+- name: Create Authelia Admin Users
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if pveum user list --output-format json \
+        | perl -MJSON::PP -0e 'exit !grep { $_->{userid} eq $ARGV[0] } @{decode_json(<STDIN>)}' '{{ item }}@{{ proxmox_sso_realm }}'; then
+      echo unchanged
+    else
+      pveum user add {{ item }}@{{ proxmox_sso_realm }} --comment 'Authelia SSO'
+      echo changed
+    fi
+  args:
+    executable: /bin/bash
+  loop: "{{ proxmox_sso_admins }}"
+  register: proxmox_sso_user_result
+  changed_when: "'changed' in proxmox_sso_user_result.stdout"
+  run_once: true
+
+- name: Grant Authelia Admins Their Role on /
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if pveum acl list --output-format json \
+        | perl -MJSON::PP -0e 'exit !grep { $_->{path} eq "/" && $_->{ugid} eq $ARGV[0] && $_->{roleid} eq $ARGV[1] } @{decode_json(<STDIN>)}' \
+          '{{ item }}@{{ proxmox_sso_realm }}' '{{ proxmox_sso_admin_role }}'; then
+      echo unchanged
+    else
+      pveum acl modify / --users {{ item }}@{{ proxmox_sso_realm }} --roles {{ proxmox_sso_admin_role }}
+      echo changed
+    fi
+  args:
+    executable: /bin/bash
+  loop: "{{ proxmox_sso_admins }}"
+  register: proxmox_sso_acl_result
+  changed_when: "'changed' in proxmox_sso_acl_result.stdout"
+  run_once: true

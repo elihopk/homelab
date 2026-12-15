@@ -12,7 +12,7 @@ pki_cert_renew_days: 30
 pki_ca_trust_path: /usr/local/share/ca-certificates/homelab-ca.crt
 # Hosts that serve TLS on their LAN IP and need a CA-signed cert.
 # Every Traefik backend on another VM is here, so the proxy -> service hop is encrypted.
-pki_cert_hosts: "{{ groups['proxmox_servers'] + groups['media_servers'] + groups['db_servers'] + ['budget', 'owncloud', 'proxy', 'vaultwarden', 'search', 'resume', 'monitor'] }}"
+pki_cert_hosts: "{{ groups['proxmox_servers'] + groups['media_servers'] + groups['db_servers'] + ['budget', 'owncloud', 'proxy', 'vaultwarden', 'search', 'resume', 'monitor', 'misc'] }}"
 # Extra SANs per host, on top of its IP and inventory name.
 pki_extra_sans:
   virt1: ["DNS:virt.hopk.net"]
@@ -27,6 +27,8 @@ pki_extra_sans:
   vaultwarden: ["DNS:vw.hopk.net"]
   search: ["DNS:search.hopk.net"]
   resume: ["DNS:resume.hopk.net"]
+  # One name per app on the misc VM (roles/misc/defaults/main.yml)
+  misc: ["DNS:mealie.hopk.net"]
   # CrowdSec LAPI: reached as crowdsec:8080 by Traefik and localhost:8080 inside the container
   proxy: ["DNS:crowdsec", "DNS:localhost", "IP:127.0.0.1"]
   # Loki push gateway

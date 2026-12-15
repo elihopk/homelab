@@ -5,6 +5,8 @@ services:
     # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
     extra_hosts:
       - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
+      # OIDC token/userinfo calls go straight to Traefik instead of hairpinning through the WAN IP.
+      - "auth.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     restart: unless-stopped
     ports:
       - 3000:3000

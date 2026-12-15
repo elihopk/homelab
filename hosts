@@ -66,7 +66,7 @@ infrastructure:
       proxmox_host: virt2
       proxmox_memory: 4096
       proxmox_cores: 2
-      proxmox_disk_size: 1000
+      proxmox_disk_size: 1024
       vmid: 203
     monitor:
       ansible_host: 10.0.1.25
@@ -78,7 +78,8 @@ infrastructure:
       proxmox_disk_size: 100
       vmid: 205
 
-misc:
+# App VMs: one app each, except misc (the shared VM for small one-off apps).
+apps:
   hosts:
     vaultwarden:
       ansible_host: 10.0.1.26
@@ -116,6 +117,17 @@ misc:
       proxmox_cores: 2
       proxmox_disk_size: 30
       vmid: 204
+    # Shared VM for small one-off apps (Mealie, ...); see roles/misc.
+    # On virt1: virt2 already runs the other 8 VMs on nearly full HDD storage.
+    misc:
+      ansible_host: 10.0.1.13
+      config_dest: /home/misc/apps
+      ansible_user: misc
+      proxmox_host: virt1
+      proxmox_memory: 2048
+      proxmox_cores: 1
+      proxmox_disk_size: 30
+      vmid: 104
 
 docker:
   hosts:
@@ -127,6 +139,7 @@ docker:
     resume:
     search:
     monitor:
+    misc:
 
 vms:
   hosts:
@@ -140,6 +153,7 @@ vms:
     resume:
     search:
     monitor:
+    misc:
 
 # FreeBSD router. Only the pre-warm ping and opnsense.yml target it; every other
 # "all" play excludes it with "all:!opnsense", so keep that on any new "all" play.

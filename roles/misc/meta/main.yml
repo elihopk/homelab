@@ -1,0 +1,14 @@
+galaxy_info:
+  author: Eli Hopkins
+  description: Shared VM for small one-off apps (Mealie, ...)
+  license: ""
+  min_ansible_version: ""
+  platforms: []
+
+  galaxy_tags:
+    - misc
+    - mealie
+
+dependencies:
+  - role: vm
+  - role: docker

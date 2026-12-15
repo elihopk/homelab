@@ -19,7 +19,7 @@ sequenceDiagram
   O-->>B: config.xml → /backup/opnsense/
   B->>V: sqlite3 .backup of Tautulli, Plex, SABnzbd, Actual DBs
   B->>V: stop oCIS stack (owncloud)
-  V-->>B: rsync config_dest of media1, proxy, vaultwarden, budget, owncloud, resume, search, monitor → /backup/
+  V-->>B: rsync config_dest of media1, proxy, vaultwarden, budget, owncloud, resume, search, misc, monitor → /backup/
   B->>V: start oCIS stack
   B->>P: pg_dump all databases (TLS verify-full)
   B->>H: borg create /backup + DB dumps (repokey-blake2, ssh :23)

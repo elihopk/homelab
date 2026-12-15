@@ -1,0 +1,10 @@
+# OpenID Connect realm for the Proxmox web UI, backed by Authelia (client "proxmox" in
+# roles/proxy/defaults/main.yml). Realms and users live in the cluster-wide /etc/pve, so
+# the pveum tasks run once; the hosts entry goes on every node.
+proxmox_sso_realm: authelia
+proxmox_sso_issuer: https://auth.hopk.net
+proxmox_sso_client_id: proxmox
+# Authelia usernames that get a matching <user>@authelia account with this role on /.
+proxmox_sso_admins:
+  - ehopkins
+proxmox_sso_admin_role: Administrator

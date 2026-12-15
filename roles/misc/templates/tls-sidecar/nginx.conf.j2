@@ -1,0 +1,36 @@
+# TLS front for the misc VM's apps, none of which serve HTTPS themselves.
+# One server block per app in misc_apps (roles/misc/defaults/main.yml), each on its own port.
+# Traefik connects over HTTPS and verifies the local-CA cert; nginx forwards to the app over
+# the compose network, so plain HTTP never leaves this host.
+# Traefik's X-Forwarded-* headers are passed through unchanged.
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# Resolve app containers per request, so a recreated container (new IP) still works.
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+ssl_certificate     /certs/{{ inventory_hostname }}.fullchain.crt;
+ssl_certificate_key /certs/{{ inventory_hostname }}.key;
+ssl_protocols       TLSv1.2 TLSv1.3;
+server_tokens       off;
+{% for app in misc_apps %}
+
+# {{ app.name }}
+server {
+    listen {{ app.sidecar_port }} ssl;
+    client_max_body_size 0;
+
+    set $upstream http://{{ app.name }}:{{ app.app_port }};
+    location / {
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+{% endfor %}

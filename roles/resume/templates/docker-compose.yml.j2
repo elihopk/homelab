@@ -5,6 +5,8 @@ services:
     # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
     extra_hosts:
       - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
+      # OIDC discovery/token calls go straight to Traefik instead of hairpinning through the WAN IP.
+      - "auth.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     restart: unless-stopped
     # No host port: tls-sidecar serves it over HTTPS on 3000.
     expose:
@@ -23,6 +25,12 @@ services:
       AUTH_SECRET: {{ resume_auth_secret }}
       ENCRYPTION_SECRET: {{ resume_encryption_secret }}
       FLAG_DISABLE_SIGNUPS: "true"
+      # Sign in through Authelia (client "reactive-resume" in roles/proxy/defaults/main.yml). Signups
+      # stay off, so SSO links to the existing account only if its email matches and is verified.
+      OAUTH_PROVIDER_NAME: Authelia
+      OAUTH_CLIENT_ID: reactive-resume
+      OAUTH_CLIENT_SECRET: "{{ resume_oidc_client_secret }}"
+      OAUTH_DISCOVERY_URL: https://auth.hopk.net/.well-known/openid-configuration
 
       # -- Emails --
       SMTP_FROM: Reactive Resume <resume@hopk.net>

@@ -1,6 +1,14 @@
 # Service roles depend on this role, so their tasks can notify these handlers.
 # A changed config file recreates that host's stack once, at the end of the play,
 # instead of every run removing every container.
+# Defined first: handlers run in file order, so dockerd has the new daemon.json before
+# any stack is recreated in the same run.
+- name: Restart docker
+  ansible.builtin.systemd:
+    name: docker
+    state: restarted
+  become: true
+
 - name: Restart compose stack
   community.docker.docker_compose_v2:
     project_src: "/home/{{ ansible_user }}"

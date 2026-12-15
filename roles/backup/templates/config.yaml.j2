@@ -689,6 +689,7 @@ commands:
           - {{ ssh }} {{ at('owncloud') }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml start"
           - {{ rsync }} {{ at('resume') }}:{{ hostvars['resume'].config_dest }} /backup/
           - {{ rsync }} --exclude cache {{ at('search') }}:{{ hostvars['search'].config_dest }} /backup/
+          - {{ rsync }} {{ at('misc') }}:{{ hostvars['misc'].config_dest }} /backup/
           - {{ rsync }} {{ at('monitor') }}:{{ hostvars['monitor'].config_dest }} /backup/
           - mv -f /backup/media/tautulli/config/tautulli.bak.db /backup/media/tautulli/config/tautulli.db
           - mv -f "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.bak.db" "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.db"
@@ -739,6 +740,7 @@ commands:
           - {{ rsync }} ./backup/owncloud/ {{ at('owncloud') }}:{{ hostvars['owncloud'].config_dest }}/
           - {{ rsync }} ./backup/resume/ {{ at('resume') }}:{{ hostvars['resume'].config_dest }}/
           - {{ rsync }} ./backup/search/ {{ at('search') }}:{{ hostvars['search'].config_dest }}/
+          - {{ rsync }} ./backup/apps/ {{ at('misc') }}:{{ hostvars['misc'].config_dest }}/
           - {{ rsync }} ./backup/monitor/ {{ at('monitor') }}:{{ hostvars['monitor'].config_dest }}/
           - mv -f ./backup/borgmatic {{ config_dest }}
           - rm -rf ./backup

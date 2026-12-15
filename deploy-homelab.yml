@@ -28,7 +28,14 @@
   # proxmoxer may use certifi's bundle; point it at the system store, which trusts the local CA.
   environment:
     REQUESTS_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
+    # No dpkg/ucf/debconf prompts (e.g. "keep local sshd_config?") during upgrades.
+    DEBIAN_FRONTEND: noninteractive
+    UCF_FORCE_CONFFOLD: "1"
+    NEEDRESTART_MODE: a
   tasks:
+    - name: Keep apt Non-Interactive
+      ansible.builtin.include_role:
+        name: apt_noninteractive
 
     # PVE 8 (bookworm) uses .list files, PVE 9 (trixie) deb822 .sources files.
     - name: Disable Enterprise Repos
@@ -52,6 +59,8 @@
     - name: Update All Packages to their Latest Version
       ansible.builtin.apt:
         upgrade: dist
+        update_cache: true
+        dpkg_options: force-confdef,force-confold
 
     - name: Install pip and vim
       ansible.builtin.apt:
@@ -112,78 +121,140 @@
         name: pki
         tasks_from: proxmox
 
+    # Versioned templates: one template per Debian image build, named after the image's
+    # checksum (debian-ci-<node>-<sha512[:12]>), so a new upstream image gets a new template
+    # and new VMs clone it. Old templates stay: existing VMs are linked clones and their
+    # base disk lives in the template, so Proxmox can't remove it while they exist.
+    # Delete an old template by hand once nothing is cloned from it any more.
+    # Template vmids count down from the top of the node's block (virt1: 199, 198, ...;
+    # virt2: 299, 298, ...), skipping any vmid in use in the cluster or reserved by an
+    # inventory VM (Proxmox's "next free id" could hand out a deleted VM's vmid). Proxmox
+    # vmids start at 100, so counting down below the originals (100/200) isn't possible.
     - name: Download debian-ci Image
+      # A fixed file name: get_url only downloads again when upstream's checksum differs.
       ansible.builtin.get_url:
         url: https://cdimage.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2
-        dest: /root/
+        dest: /root/debian-13-generic-amd64.qcow2
         mode: "0644"
         checksum: "sha512:https://cdimage.debian.org/images/cloud/trixie/latest/SHA512SUMS"
 
-    - name: Create debian-ci VMs
-      community.proxmox.proxmox_kvm:
+    - name: Checksum debian-ci Image
+      ansible.builtin.stat:
+        path: /root/debian-13-generic-amd64.qcow2
+        checksum_algorithm: sha512
+      register: deploy_image_stat
+
+    - name: List VMs in the Cluster
+      community.proxmox.proxmox_vm_info:
         api_host: "{{ ansible_host }}"
         api_user: root@pam
         api_password: "{{ proxmox_servers.proxmox_password }}"
         validate_certs: true
-        name: debian-ci
-        vmid: "{{ vmid }}"
-        state: present
-        node: "{{ inventory_hostname }}"
-        memory: 2048
-        # UEFI (OVMF) + q35 for every VM cloned from this template. Legacy BIOS with a large
-        # GPT disk is what kept media1 from booting after updates. Existing VMs keep their
-        # firmware: switching an installed VM to OVMF without an EFI boot entry breaks boot.
-        bios: ovmf
-        machine: q35
-        efidisk0:
-          storage: local-btrfs
-          format: raw
-          efitype: 4m
-          pre_enrolled_keys: false
-        net:
-          net0: "virtio,bridge=vmbr0"
-        scsihw: virtio-scsi-single
-        ide:
-          ide2: "local-btrfs:cloudinit"
-        boot: "order=scsi0"
-        serial:
-          serial0: socket
-        vga: std
+        type: qemu
+      register: deploy_cluster_vms
 
-    - name: Wait for debian-ci VMs to Create
-      ansible.builtin.pause:
-        seconds: 10
+    - name: Pick debian-ci Template for This Image
+      vars:
+        deploy_taken_vmids: >-
+          {{ (deploy_cluster_vms.proxmox_vms | map(attribute='vmid') | list)
+             + (groups['vms'] | map('extract', hostvars, 'vmid') | list)
+             + (groups['proxmox_servers'] | map('extract', hostvars, 'vmid') | list) }}
+        deploy_free_template_vmids: >-
+          {{ range((vmid | int) + 99, vmid | int, -1) | reject('in', deploy_taken_vmids | map('int') | list) | list }}
+      ansible.builtin.set_fact:
+        deploy_template_name: "debian-ci-{{ inventory_hostname }}-{{ deploy_image_stat.stat.checksum[:12] }}"
+        deploy_template_existing: >-
+          {{ deploy_cluster_vms.proxmox_vms
+             | selectattr('name', 'equalto', 'debian-ci-' ~ inventory_hostname ~ '-' ~ deploy_image_stat.stat.checksum[:12])
+             | list | first | default({}) }}
+        deploy_template_next_vmid: "{{ deploy_free_template_vmids | first | default(0) }}"
 
-    - name: Import debian-ci Image
-      community.proxmox.proxmox_disk:
-        api_host: "{{ ansible_host }}"
-        api_user: root@pam
-        api_password: "{{ proxmox_servers.proxmox_password }}"
-        validate_certs: true
-        vmid: "{{ vmid }}"
-        disk: scsi0
-        format: raw
-        storage: local-btrfs
-        import_from: "/root/debian-13-generic-amd64.qcow2"
-        state: present
+    - name: Check a Template vmid Is Free
+      ansible.builtin.assert:
+        that: deploy_template_existing.vmid is defined or (deploy_template_next_vmid | int) > 0
+        fail_msg: >-
+          No free template vmid left between {{ (vmid | int) + 1 }} and {{ (vmid | int) + 99 }}
+          on {{ inventory_hostname }}. Delete old debian-ci templates nothing is cloned from.
+        quiet: true
 
-    - name: Wait for debian-ci Images to Import
-      ansible.builtin.pause:
-        seconds: 10
+    - name: Set debian-ci Template vmid
+      ansible.builtin.set_fact:
+        deploy_template_vmid: "{{ deploy_template_existing.vmid | default(deploy_template_next_vmid) | int }}"
 
-    - name: Change debian-ci VM to Template
-      community.proxmox.proxmox_kvm:
-        api_host: "{{ ansible_host }}"
-        api_user: root@pam
-        api_password: "{{ proxmox_servers.proxmox_password }}"
-        validate_certs: true
-        vmid: "{{ vmid }}"
-        state: template
-        node: "{{ inventory_hostname }}"
+    # Also finishes a template whose build was interrupted (VM exists, not a template yet).
+    - name: Build debian-ci Template
+      when: not (deploy_template_existing.template | default(false) | bool)
+      block:
+        - name: Create debian-ci Template VM
+          community.proxmox.proxmox_kvm:
+            api_host: "{{ ansible_host }}"
+            api_user: root@pam
+            api_password: "{{ proxmox_servers.proxmox_password }}"
+            validate_certs: true
+            name: "{{ deploy_template_name }}"
+            vmid: "{{ deploy_template_vmid }}"
+            state: present
+            node: "{{ inventory_hostname }}"
+            memory: 2048
+            # UEFI (OVMF) + q35 for every VM cloned from this template. Legacy BIOS with a large
+            # GPT disk is what kept media1 from booting after updates. Existing VMs keep their
+            # firmware: switching an installed VM to OVMF without an EFI boot entry breaks boot.
+            bios: ovmf
+            machine: q35
+            efidisk0:
+              storage: local-btrfs
+              format: raw
+              efitype: 4m
+              pre_enrolled_keys: false
+            net:
+              net0: "virtio,bridge=vmbr0"
+            scsihw: virtio-scsi-single
+            ide:
+              ide2: "local-btrfs:cloudinit"
+            boot: "order=scsi0"
+            serial:
+              serial0: socket
+            vga: std
 
-    - name: Wait for debian-ci Template Conversion
-      ansible.builtin.pause:
-        seconds: 10
+        - name: Wait for debian-ci Template VM to Create
+          ansible.builtin.pause:
+            seconds: 10
+
+        - name: Import debian-ci Image
+          community.proxmox.proxmox_disk:
+            api_host: "{{ ansible_host }}"
+            api_user: root@pam
+            api_password: "{{ proxmox_servers.proxmox_password }}"
+            validate_certs: true
+            vmid: "{{ deploy_template_vmid }}"
+            disk: scsi0
+            format: raw
+            storage: local-btrfs
+            import_from: "/root/debian-13-generic-amd64.qcow2"
+            # Clones inherit these. discard lets guest TRIM (Debian's fstrim.timer) shrink the
+            # sparse image on btrfs; iothread moves disk IO off QEMU's main loop and needs the
+            # virtio-scsi-single controller.
+            iothread: true
+            discard: "on"
+            state: present
+
+        - name: Wait for debian-ci Image to Import
+          ansible.builtin.pause:
+            seconds: 10
+
+        - name: Change debian-ci VM to Template
+          community.proxmox.proxmox_kvm:
+            api_host: "{{ ansible_host }}"
+            api_user: root@pam
+            api_password: "{{ proxmox_servers.proxmox_password }}"
+            validate_certs: true
+            vmid: "{{ deploy_template_vmid }}"
+            state: template
+            node: "{{ inventory_hostname }}"
+
+        - name: Wait for debian-ci Template Conversion
+          ansible.builtin.pause:
+            seconds: 10
 
     - name: Create VMs
       community.proxmox.proxmox_kvm:
@@ -193,9 +264,9 @@
         validate_certs: true
         node: "{{ inventory_hostname }}"
         name: "{{ item }}"
-        vmid: "{{ vmid }}"
+        vmid: "{{ deploy_template_vmid }}"
         newid: "{{ hostvars[item].vmid }}"
-        clone: debian-ci
+        clone: "{{ deploy_template_name }}"
         format: unspecified
         full: false
       when: hostvars[item].proxmox_host == inventory_hostname
@@ -226,7 +297,7 @@
         node: "{{ inventory_hostname }}"
         ciuser: "{{ hostvars[item].ansible_user }}"
         cipassword: "{{ lookup('ansible.builtin.vars', item).ansible_password }}"
-        sshkeys: "{{ ssh_public_key }}"
+        sshkeys: "{{ ssh_public_keys | join('\n') }}"
         searchdomains: "hopk.net"
         nameservers:
           - "8.8.8.8"
@@ -237,7 +308,8 @@
         autostart: true
         memory: "{{ hostvars[item].proxmox_memory | default(2048) }}"
         cores: "{{ hostvars[item].proxmox_cores | default(2) }}"
-        scsihw: virtio-scsi-pci
+        # Must match the template: iothread only works with one controller per disk.
+        scsihw: virtio-scsi-single
         update: true
         update_unsafe: true
       when:
@@ -303,6 +375,9 @@
       ansible.builtin.pause:
         seconds: 10
 
+    # Runs for every VM (new or existing): already-running VMs are left alone, stopped ones
+    # are started. A fresh clone can still hold a clone/resize lock for a few seconds, which
+    # makes the start call fail, so retry instead of dropping this hypervisor from the play.
     - name: Start VMs
       community.proxmox.proxmox_kvm:
         api_host: "{{ ansible_host }}"
@@ -313,6 +388,10 @@
         state: started
       when: hostvars[item].proxmox_host == inventory_hostname
       loop: "{{ groups['vms'] }}"
+      register: deploy_vm_start
+      until: deploy_vm_start is succeeded
+      retries: 6
+      delay: 10
 
     # Only VMs cloned in this run have new host keys; existing VMs keep their pinned keys.
     - name: Forget Old SSH Host Keys for Newly Cloned VMs
@@ -329,6 +408,9 @@
         delay: 5
         timeout: 300
       delegate_to: "{{ item }}"
+      # Each hypervisor waits only for its own VMs, so a VM whose hypervisor failed earlier
+      # shows up as that hypervisor's error instead of a 5-minute wait on the other one.
+      when: hostvars[item].proxmox_host == inventory_hostname
       loop: "{{ groups['vms'] }}"
 
 - name: Distribute Local CA and Host Certificates to VMs

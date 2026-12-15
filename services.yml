@@ -13,6 +13,7 @@
     smartctl_exporter_system_group: "root"
 
   roles:
+    - apt_noninteractive
     - prometheus.prometheus.node_exporter
     - prometheus.prometheus.smartctl_exporter
 
@@ -35,6 +36,13 @@
   tags: proxy
   roles:
     - proxy
+
+# Proxmox web UI login through Authelia. Runs after the proxy play, which registers Authelia's "proxmox" client.
+- name: Configure Proxmox SSO
+  hosts: proxmox_servers
+  tags: proxmox_sso
+  roles:
+    - proxmox_sso
 
 - name: Configure VaultWarden
   hosts: vaultwarden
@@ -71,6 +79,12 @@
   tags: search
   roles:
     - search
+
+- name: Configure Misc Apps Server
+  hosts: misc
+  tags: misc
+  roles:
+    - misc
 
 - name: Configure Monitoring Server
   hosts: monitor
@@ -121,18 +135,24 @@
       when: inventory_hostname in groups['vms']
     - unattended_upgrades
 
-- name: Install Backup Public SSH Key
+- name: Manage SSH authorized_keys on VMs
   hosts: vms
-  tags: backup_keys
+  tags: [backup_keys, ssh_keys]
   become: true
   tasks:
-    - name: Add Public Key to authorized_keys on VMs
+    # exclusive: the login user's authorized_keys holds exactly Eli's two YubiKey keys and
+    # the backup key; anything else (old desktop key, cloud-init leftovers) is removed.
+    # Ansible's own key (ansible.cfg private_key_file) is one of ssh_public_keys.
+    - name: Set authorized_keys on VMs
       ansible.posix.authorized_key:
         user: "{{ ansible_user }}"
         state: present
-        key: "{{ lookup('file', 'roles/backup/files/id_rsa.pub') }}"
-        # The key can sudo (borgmatic runs "sudo rsync"), so only accept it from the backup VM.
-        key_options: "from=\"{{ hostvars['backup'].ansible_host }}\""
+        exclusive: true
+        key: "{{ (ssh_public_keys + [backup_key_line]) | join('\n') }}"
+      vars:
+        # The backup key can sudo (borgmatic runs "sudo rsync"), so only accept it from the backup VM.
+        backup_key_line: >-
+          from="{{ hostvars['backup'].ansible_host }}" {{ lookup('ansible.builtin.file', 'roles/backup/files/id_rsa.pub') }}
 
     - name: Add backup server key to Hetzner Storage Box using ssh-copy-id
       become: false

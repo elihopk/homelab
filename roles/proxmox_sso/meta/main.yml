@@ -1,0 +1,12 @@
+galaxy_info:
+  author: Eli Hopkins
+  description: Proxmox VE login through Authelia (OpenID Connect realm)
+  license: ""
+  min_ansible_version: ""
+  platforms: []
+
+  galaxy_tags:
+    - proxmox
+    - oidc
+
+dependencies: []

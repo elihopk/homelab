@@ -1,0 +1,15 @@
+# Apps on the misc VM. Each one gets a data dir at <config_dest>/<name> (backed up by borgmatic
+# with the rest of config_dest) and an HTTPS port on the tls-sidecar that proxies to
+# <name>:<app_port> on the compose network.
+#
+# To add an app:
+#   1. Add an entry here (pick a free sidecar port).
+#   2. Add its service to templates/docker-compose.yml.j2 (no host port; `expose` its app port).
+#   3. Add DNS:<sub>.hopk.net to pki_extra_sans.misc (roles/pki/defaults/main.yml).
+#   4. Add a router + service for https://<misc IP>:<port> in roles/proxy/templates/traefik/dyn.toml.j2
+#      and, if it uses forward-auth, an Authelia access_control rule.
+#   5. Postgres: add a postgres_dbs entry in the vault (db1 creates the DB and user).
+misc_apps:
+  - name: mealie
+    app_port: 9000
+    sidecar_port: 9000

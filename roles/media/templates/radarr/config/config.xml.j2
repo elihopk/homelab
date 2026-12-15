@@ -5,7 +5,15 @@
   <EnableSsl>True</EnableSsl>
   <LaunchBrowser>True</LaunchBrowser>
   <ApiKey>{{ radarr_api_key }}</ApiKey>
-  <AuthenticationMethod>Forms</AuthenticationMethod>
+  <!-- Radarr 7+: sign in through Authelia (client "radarr" in roles/proxy/defaults/main.yml).
+       Only the Authelia user whose verified email matches OidcUserIdentifier gets in. If any Oidc*
+       field is empty, Radarr silently falls back to the Forms login. -->
+  <AuthenticationMethod>Oidc</AuthenticationMethod>
+  <OidcAuthority>https://auth.hopk.net</OidcAuthority>
+  <OidcClientId>radarr</OidcClientId>
+  <OidcClientSecret>{{ radarr_oidc_client_secret }}</OidcClientSecret>
+  <OidcUserIdentifier>{{ owner_email }}</OidcUserIdentifier>
+  <OidcScopes>openid profile email</OidcScopes>
   <AuthenticationRequired>Enabled</AuthenticationRequired>
   <Branch>master</Branch>
   <LogLevel>debug</LogLevel>

@@ -1,0 +1,139 @@
+# Authelia OIDC signing key (RS256). Generated once on the control node in the gitignored pki/
+# dir and templated into configuration.yml. Losing it only means OIDC clients re-fetch the JWKS
+# and users log in again.
+proxy_authelia_oidc_jwks_key_path: "{{ pki_dir | default(playbook_dir + '/pki') }}/authelia-oidc-jwks.key"
+
+# Authelia OIDC clients, rendered as-is into identity_providers.oidc.clients in configuration.yml.
+# Keys follow https://www.authelia.com/c/oidc/registered-clients. Keep client_secret a pbkdf2
+# digest from the vault (docker run --rm authelia/authelia:4 authelia crypto hash generate pbkdf2
+# --variant sha512 --password '<secret>'); the app gets the plain secret from its own vault var.
+proxy_authelia_oidc_clients:
+  # Mealie (roles/misc). Only users in the admin or mealie groups get an account there
+  # (OIDC_ADMIN_GROUP / OIDC_USER_GROUP in roles/misc/templates/docker-compose.yml.j2).
+  - client_id: mealie
+    client_name: Mealie
+    client_secret: "{{ mealie_oidc_client_secret_digest }}"
+    public: false
+    authorization_policy: two_factor
+    # First-party app: skip the consent screen.
+    consent_mode: implicit
+    require_pkce: true
+    pkce_challenge_method: S256
+    redirect_uris:
+      - https://mealie.hopk.net/login
+    scopes: [openid, email, profile, groups]
+    response_types: [code]
+    grant_types: [authorization_code]
+    access_token_signed_response_alg: none
+    userinfo_signed_response_alg: none
+    token_endpoint_auth_method: client_secret_basic
+
+  # Grafana (roles/monitor, [auth.generic_oauth]). Group admin -> Grafana server admin.
+  - client_id: grafana
+    client_name: Grafana
+    client_secret: "{{ grafana_oidc_client_secret_digest }}"
+    public: false
+    authorization_policy: two_factor
+    consent_mode: implicit
+    require_pkce: true
+    pkce_challenge_method: S256
+    redirect_uris:
+      - https://monitor.hopk.net/login/generic_oauth
+    scopes: [openid, email, profile, groups]
+    response_types: [code]
+    grant_types: [authorization_code]
+    access_token_signed_response_alg: none
+    userinfo_signed_response_alg: none
+    token_endpoint_auth_method: client_secret_basic
+
+  # Radarr 7+ (roles/media, radarr config.xml). ASP.NET sends the secret in the POST body.
+  - client_id: radarr
+    client_name: Radarr
+    client_secret: "{{ radarr_oidc_client_secret_digest }}"
+    public: false
+    authorization_policy: two_factor
+    consent_mode: implicit
+    require_pkce: true
+    pkce_challenge_method: S256
+    redirect_uris:
+      - https://radarr.hopk.net/signin-oidc
+    scopes: [openid, email, profile]
+    response_types: [code]
+    grant_types: [authorization_code]
+    access_token_signed_response_alg: none
+    userinfo_signed_response_alg: none
+    token_endpoint_auth_method: client_secret_post
+
+  # Actual Budget (roles/budget). Follows Authelia's guide: no PKCE.
+  - client_id: actual-budget
+    client_name: Actual Budget
+    client_secret: "{{ actual_oidc_client_secret_digest }}"
+    public: false
+    authorization_policy: two_factor
+    consent_mode: implicit
+    require_pkce: false
+    redirect_uris:
+      - https://budget.hopk.net/openid/callback
+    scopes: [openid, email, profile, groups]
+    response_types: [code]
+    grant_types: [authorization_code]
+    access_token_signed_response_alg: none
+    userinfo_signed_response_alg: none
+    token_endpoint_auth_method: client_secret_basic
+
+  # Reactive Resume (roles/resume, OAUTH_* env).
+  - client_id: reactive-resume
+    client_name: Reactive Resume
+    client_secret: "{{ resume_oidc_client_secret_digest }}"
+    public: false
+    authorization_policy: two_factor
+    consent_mode: implicit
+    require_pkce: false
+    redirect_uris:
+      - https://resume.hopk.net/api/auth/callback/custom
+    scopes: [openid, email, profile]
+    response_types: [code]
+    grant_types: [authorization_code]
+    access_token_signed_response_alg: none
+    userinfo_signed_response_alg: none
+    token_endpoint_auth_method: client_secret_post
+
+  # ownCloud Web (roles/owncloud). Public browser client, no secret. Access tokens are JWTs with
+  # aud "ocis" (implicit audience) so oCIS can reject tokens issued to the other clients.
+  - client_id: ocis
+    client_name: ownCloud
+    public: true
+    authorization_policy: two_factor
+    consent_mode: implicit
+    require_pkce: true
+    pkce_challenge_method: S256
+    redirect_uris:
+      - https://oc.hopk.net
+      - https://oc.hopk.net/
+      - https://oc.hopk.net/oidc-callback.html
+      - https://oc.hopk.net/oidc-silent-redirect.html
+    scopes: [openid, email, profile, groups, offline_access]
+    audience: [ocis]
+    requested_audience_mode: implicit
+    response_types: [code]
+    grant_types: [authorization_code, refresh_token]
+    access_token_signed_response_alg: RS256
+    userinfo_signed_response_alg: none
+    token_endpoint_auth_method: none
+
+  # Proxmox VE (roles/proxmox_sso, realm "authelia").
+  - client_id: proxmox
+    client_name: Proxmox VE
+    client_secret: "{{ proxmox_oidc_client_secret_digest }}"
+    public: false
+    authorization_policy: two_factor
+    consent_mode: implicit
+    require_pkce: false
+    redirect_uris:
+      - https://virt.hopk.net
+    scopes: [openid, email, profile]
+    response_types: [code]
+    grant_types: [authorization_code]
+    access_token_signed_response_alg: none
+    userinfo_signed_response_alg: none
+    token_endpoint_auth_method: client_secret_basic

@@ -5,6 +5,8 @@ services:
     # smtp.hopk.net only resolves via the router; VMs use public DNS, so pin it to the proxy (maddy).
     extra_hosts:
       - "smtp.hopk.net:{{ hostvars['proxy'].ansible_host }}"
+      # OIDC discovery/userinfo/JWKS calls go straight to Traefik instead of hairpinning through the WAN IP.
+      - "auth.hopk.net:{{ hostvars['proxy'].ansible_host }}"
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
     command:
@@ -39,6 +41,21 @@ services:
       NATS_NATS_PORT: "9233"
       IDM_ADMIN_PASSWORD: "{{ ocis_admin_password }}"
       OCIS_ADD_RUN_SERVICES: notifications
+      # -- Login through Authelia (client "ocis" in roles/proxy/defaults/main.yml) --
+      # The built-in IdP is off. Web is the only client (no desktop/mobile apps in use).
+      OCIS_EXCLUDE_RUN_SERVICES: idp
+      OCIS_OIDC_ISSUER: https://auth.hopk.net
+      WEB_OIDC_CLIENT_ID: ocis
+      WEB_OIDC_SCOPE: openid profile email groups offline_access
+      PROXY_OIDC_REWRITE_WELLKNOWN: "true"
+      # Authelia issues this client JWT access tokens with aud "ocis", so tokens Authelia gives
+      # other apps (Mealie, Grafana, ...) are rejected here.
+      PROXY_OIDC_ACCESS_TOKEN_VERIFY_METHOD: jwt
+      PROXY_OIDC_ACCESS_TOKEN_VERIFY_AUD: ocis
+      # Existing oCIS users are matched by username = Authelia username. No auto-provisioning.
+      PROXY_USER_OIDC_CLAIM: preferred_username
+      PROXY_USER_CS3_CLAIM: username
+      PROXY_AUTOPROVISION_ACCOUNTS: "false"
       NOTIFICATIONS_SMTP_HOST: smtp.hopk.net
       NOTIFICATIONS_SMTP_PORT: "587"
       NOTIFICATIONS_SMTP_SENDER: "ownCloud <noreply@hopk.net>"

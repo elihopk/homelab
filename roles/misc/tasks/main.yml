@@ -1,0 +1,53 @@
+- name: Become Block
+  become: true
+  block:
+    - name: Create App Data Folders
+      ansible.builtin.file:
+        path: "{{ config_dest }}/{{ item }}"
+        state: directory
+        mode: "0750"
+        owner: "{{ ansible_user }}"
+        group: 994
+      # '' is config_dest itself (/home/misc/apps), then one folder per app.
+      loop: "{{ [''] + (misc_apps | map(attribute='name') | list) }}"
+
+    # None of these apps serve TLS, so one nginx sidecar does it for all of them with the
+    # local-CA cert. ca.crt is also what the apps use to verify db1 (Postgres verify-full).
+    - name: Install TLS Certificate
+      ansible.builtin.include_role:
+        name: pki
+        tasks_from: install
+      vars:
+        pki_install_dir: "/home/{{ ansible_user }}/certs"
+        pki_install_owner: "{{ ansible_user }}"
+        pki_install_group: 994
+        pki_install_files: [fullchain.crt, key]
+
+    - name: Create TLS Sidecar Directory
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/tls-sidecar"
+        state: directory
+        mode: "0755"
+        owner: "{{ ansible_user }}"
+        group: 994
+
+    - name: Render TLS Sidecar Config
+      ansible.builtin.template:
+        src: "tls-sidecar/nginx.conf.j2"
+        dest: "/home/{{ ansible_user }}/tls-sidecar/nginx.conf"
+        force: true
+        mode: "0644"
+        owner: "{{ ansible_user }}"
+        group: 994
+      notify: Restart compose stack
+
+    # Holds the DB password, SMTP password and OIDC client secret.
+    - name: Render Docker Compose
+      ansible.builtin.template:
+        src: "docker-compose.yml.j2"
+        dest: "/home/{{ ansible_user }}/docker-compose.yml"
+        force: true
+        mode: "0640"
+        owner: "{{ ansible_user }}"
+        group: 994
+      notify: Restart compose stack

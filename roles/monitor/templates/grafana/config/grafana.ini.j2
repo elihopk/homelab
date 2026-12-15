@@ -49,14 +49,15 @@ http_addr =
 http_port = 3000
 
 # The public facing domain name used to access grafana from a browser
-domain = localhost
+# Public name: Grafana builds the OAuth redirect URI from root_url.
+domain = monitor.hopk.net
 
 # Redirect to correct domain if host header does not match domain
 # Prevents DNS rebinding attacks
 enforce_domain = false
 
 # The full public facing url
-root_url = %(protocol)s://%(domain)s:%(http_port)s/
+root_url = https://%(domain)s/
 
 # Serve Grafana from subpath specified in `root_url` setting. By default it is set to `false` for compatibility reasons.
 serve_from_sub_path = false
@@ -868,29 +869,31 @@ use_refresh_token = false
 
 #################################### Generic OAuth #######################
 [auth.generic_oauth]
-name = OAuth
+name = Authelia
 icon = signin
-enabled = false
+enabled = true
 allow_sign_up = true
-auto_login = false
-client_id = some_id
-client_secret =
-scopes = user:email
+# Straight to Authelia. Break-glass local admin: https://monitor.hopk.net/login?disableAutoLogin
+auto_login = true
+client_id = grafana
+client_secret = """{{ grafana_oidc_client_secret }}"""
+scopes = openid profile email groups
 empty_scopes = false
-email_attribute_name = email:primary
-email_attribute_path =
-login_attribute_path =
-name_attribute_path =
-role_attribute_path =
+email_attribute_name = email
+email_attribute_path = email
+login_attribute_path = preferred_username
+name_attribute_path = name
+# Authelia group admin -> Grafana server admin; anyone else gets Viewer.
+role_attribute_path = contains(groups[*], 'admin') && 'GrafanaAdmin' || 'Viewer'
 role_attribute_strict = false
 org_attribute_path =
 org_mapping =
-groups_attribute_path =
+groups_attribute_path = groups
 id_token_attribute_name =
 team_ids_attribute_path =
-auth_url =
-token_url =
-api_url =
+auth_url = https://auth.hopk.net/api/oidc/authorization
+token_url = https://auth.hopk.net/api/oidc/token
+api_url = https://auth.hopk.net/api/oidc/userinfo
 signout_redirect_url =
 teams_url =
 allowed_domains =
@@ -901,9 +904,9 @@ tls_skip_verify_insecure = false
 tls_client_cert =
 tls_client_key =
 tls_client_ca =
-use_pkce = false
-auth_style =
-allow_assign_grafana_admin = false
+use_pkce = true
+auth_style = InHeader
+allow_assign_grafana_admin = true
 skip_org_role_sync = false
 use_refresh_token = false
 

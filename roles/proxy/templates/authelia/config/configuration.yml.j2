@@ -68,7 +68,9 @@ server:
     csp_template: ''
 
   ## Server Buffers configuration.
-  # buffers:
+  # The 4 KiB default is too small for OIDC: Radarr's authorization request (large state
+  # parameter) plus cookies came back as "431 Request Header Fields Too Large".
+  buffers:
 
     ## Buffers usually should be configured to be the same value.
     ## Explanation at https://www.authelia.com/c/server#buffer-sizes
@@ -76,10 +78,10 @@ server:
     ## Write buffer size does the same for outgoing responses.
 
     ## Read buffer.
-    # read: 4096
+    read: 16384
 
     ## Write buffer.
-    # write: 4096
+    write: 16384
 
   ## Server Timeouts configuration.
   # timeouts:
@@ -860,6 +862,23 @@ access_control:
         - "group:admin"
       policy: two_factor
 
+    # Forward-auth in front of Mealie too, so nothing loads before Authelia. Mealie then signs
+    # in through Authelia OIDC with the same session (no second prompt).
+    # The API (Mealie checks its own tokens there: apps, integrations, share tokens) and public
+    # recipe share links (/g/<group>/shared/r/<token>) plus the static assets that page loads.
+    # The rest of the web UI stays behind two-factor below.
+    - domain: "mealie.hopk.net"
+      resources:
+        - '^/api/.*$'
+        - '^/g/[^/]+/shared/r/[^/?]+([?].*)?$'
+        - '^/_nuxt/.*$'
+        - '^/(favicon\.ico|manifest\.webmanifest|icons/.*)$'
+      policy: bypass
+    - domain: "mealie.hopk.net"
+      subject:
+        - "group:admin"
+        - "group:mealie"
+      policy: two_factor
     - domain: "oc.hopk.net"
       policy: bypass
 
@@ -1394,6 +1413,25 @@ notifier:
 ##
 ## Identity Providers
 ##
+# OpenID Connect provider for apps that do their own login (Mealie). The HMAC secret comes from
+# /secrets/OIDC_HMAC_SECRET (AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET_FILE in the compose file).
+# The JWKS signing key is generated once on the control node in the gitignored pki/ dir
+# (roles/proxy/tasks/main.yml), like the other local keys, so it never goes into the vault.
+identity_providers:
+  oidc:
+    jwks:
+      - algorithm: 'RS256'
+        use: 'sig'
+        key: |
+          {{ lookup('ansible.builtin.file', proxy_authelia_oidc_jwks_key_path) | indent(10) }}
+    # ownCloud Web is a browser (public) client: it calls the token/userinfo endpoints from oc.hopk.net.
+    cors:
+      endpoints: ['authorization', 'token', 'revocation', 'introspection', 'userinfo']
+      allowed_origins_from_client_redirect_uris: true
+    # Registered clients live in proxy_authelia_oidc_clients (roles/proxy/defaults/main.yml).
+    clients:
+      {{ proxy_authelia_oidc_clients | to_nice_yaml(indent=2, sort_keys=false) | indent(6) }}
+
 # identity_providers:
 
   ##
