@@ -8,7 +8,7 @@ nothing between the proxy and a service crosses the shared LAN in clear text.
 |---|---|---|
 | Radarr / Sonarr / Prowlarr | media1:9898 / 9899 / 6969 | Native (`EnableSsl`, `.pfx`) |
 | SABnzbd | media1:9090 | Native (`https_port`) |
-| Deluge web | media1:8112 | Native (`web.conf` `https`) |
+| qBittorrent web (VueTorrent) | media1:8080 | Native (`WebUI\HTTPS` in `qBittorrent.conf`), published by `gluetun` |
 | Tautulli | media1:8181 | Native (`enable_https`) |
 | Plex | media1:32400 | Native custom cert (`.pfx`), Traefik sends SNI `plex.hopk.net` |
 | Bazarr / Seerr | media1:6767 / 5055 | nginx `tls-sidecar` (apps can't serve TLS) |
@@ -23,7 +23,9 @@ nothing between the proxy and a service crosses the shared LAN in clear text.
 | Proxmox | virt1:8006 | Native (pveproxy) |
 
 Plain-HTTP ports are no longer published on the hosts. Apps on media1 still reach each other
-over plain HTTP on the compose network (container names), which never leaves the VM.
+over plain HTTP on the compose network (container names), which never leaves the VM. Only
+traffic that crosses the LAN has to be encrypted. qBittorrent is the exception: its one web
+port is published for Traefik, so it is HTTPS on the compose network too (`qbittorrent:8080`).
 
 ## Cert files
 
@@ -41,14 +43,16 @@ Service roles copy what they need with `include_role: pki, tasks_from: install`.
 These live in the apps' databases, not in this repo:
 
 1. **Radarr / Sonarr -> download clients and Prowlarr.** If a download client or the Prowlarr
-   app link points at media1's IP (`10.0.1.21:8080`, `:8112`, `:9696`, ...), change it to the
-   container name (`sabnzbd:8080`, `deluge:8112`, `prowlarr:9696`, `radarr:7878`,
+   app link points at media1's IP (`10.0.1.21:8080`, `:9696`, ...), change it to the
+   container name (`sabnzbd:8080`, `qbittorrent:8080`, `prowlarr:9696`, `radarr:7878`,
    `sonarr:8989`) so it stays on the compose network.
-2. **Deluge download client** in Radarr, Sonarr **and Prowlarr**: Deluge's web UI is now HTTPS
-   only, so tick **Use SSL**, and set *Settings > General > Certificate Validation* (Show
-   Advanced) to *Disabled for Local Addresses* in all three (the container name isn't in the
-   cert, the apps don't trust the local CA, and the hop never leaves media1).
-3. **nzb360 -> Deluge on :8112** now needs HTTPS. Either install the homelab CA on the phone or
+2. **qBittorrent download client** in Radarr, Sonarr **and Prowlarr**: host `qbittorrent`, port
+   `8080`, **Use SSL** on, username `admin` + the web UI password, category `radarr` / `tv-sonarr`,
+   and tick **Remove Completed** (Radarr/Sonarr) so they delete torrents once qBittorrent has
+   stopped them at the seeding goal. The cert has `DNS:qbittorrent`; if the app still rejects it,
+   set *Settings > General > Certificate Validation* (Show Advanced) to *Disabled for Local
+   Addresses* (the hop never leaves media1).
+3. **nzb360 -> qBittorrent on :8080** needs HTTPS. Either install the homelab CA on the phone or
    allow self-signed certs for that server in nzb360.
 4. **Plex**: after the first start with the new prefs, check *Settings > Network* shows the
    custom certificate domain `plex.hopk.net`, and the log has no

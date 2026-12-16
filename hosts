@@ -28,9 +28,12 @@ media_servers:
   vars:
     ansible_user: media
     config_dest: /home/media
-    proxmox_memory: 16384
+    proxmox_memory: 12288
     proxmox_cores: 4
-    proxmox_disk_size: 7000
+    # Root disk (OS, Docker, app configs, Plex metadata) stays copy-on-write on local-btrfs.
+    proxmox_disk_size: 100
+    # Library + downloads: one nocow disk (scsi1 on local-nocow), mounted at ~/data.
+    proxmox_data_disk_size: 7168
   hosts:
     media1:
       ansible_host: 10.0.1.21

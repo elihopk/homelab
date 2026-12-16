@@ -1,0 +1,84 @@
+[Application]
+FileLogger\Enabled=true
+FileLogger\Age=1
+FileLogger\AgeType=1
+FileLogger\Backup=true
+FileLogger\DeleteOld=true
+FileLogger\MaxSizeBytes=10485760
+FileLogger\Path=/config/qBittorrent/logs
+
+[BitTorrent]
+Session\AddExtensionToIncompleteFiles=true
+Session\AnonymousModeEnabled=false
+Session\DefaultSavePath=/data/torrents
+Session\TempPathEnabled=false
+{# Category paths (categories.json) decide where Radarr/Sonarr grabs land. #}
+Session\DisableAutoTMMByDefault=false
+Session\DisableAutoTMMTriggers\CategorySavePathChanged=false
+Session\DisableAutoTMMTriggers\DefaultSavePathChanged=false
+Session\SubcategoriesEnabled=false
+{# Only ever talk to peers through gluetun's tunnel, even if gluetun's kill switch failed. #}
+Session\Interface=tun0
+Session\InterfaceName=tun0
+Session\Port={{ media_vpn_forwarded_port | default(6881, true) }}
+Session\UseRandomPort=false
+{# Reserve the full size up front: fewer fragments on the XFS data disk. #}
+Session\Preallocation=true
+Session\Encryption=0
+Session\DHTEnabled=true
+Session\PeXEnabled=true
+Session\LSDEnabled=true
+Session\QueueingSystemEnabled=true
+Session\MaxActiveDownloads={{ media_qbittorrent_max_active_downloads }}
+Session\MaxActiveUploads={{ media_qbittorrent_max_active_uploads }}
+Session\MaxActiveTorrents={{ media_qbittorrent_max_active_torrents }}
+Session\IgnoreSlowTorrentsForQueueing=true
+{# Seeding goal: whichever comes first. When it is reached the torrent is stopped, and
+   Radarr/Sonarr ("Remove Completed") then remove it and its download copy. The library copy
+   is a hardlink, so it stays. Per-indexer seed goals set in Prowlarr override these. #}
+Session\GlobalMaxRatio={{ media_qbittorrent_max_ratio }}
+Session\GlobalMaxSeedingMinutes={{ media_qbittorrent_max_seeding_minutes }}
+Session\GlobalMaxInactiveSeedingMinutes=-1
+Session\ShareLimitAction=Stop
+Session\ExcludedFileNames=*.lnk, *.exe, *.scr, *.bat, *.cmd, *.com, *.pif, *.vbs, *.zipx
+
+[Core]
+AutoDeleteAddedTorrentFile=Never
+
+[LegalNotice]
+Accepted=true
+
+[Network]
+PortForwardingEnabled=false
+Proxy\OnlyForTorrents=false
+
+[Preferences]
+General\Locale=en
+WebUI\Address=*
+WebUI\Port={{ media_qbittorrent_webui_port }}
+WebUI\Username={{ media_qbittorrent_webui_username }}
+WebUI\Password_PBKDF2="{{ qbittorrent_webui_password_pbkdf2 }}"
+WebUI\LocalHostAuth=true
+{# No qBittorrent login for requests from Traefik: qbittorrent.hopk.net is already behind
+   Authelia two_factor, so Authelia is the login there. Everything else (the *arr apps on the
+   compose network, nzb360/LAN on :8080) still needs the password. #}
+WebUI\AuthSubnetWhitelistEnabled=true
+WebUI\AuthSubnetWhitelist={{ hostvars['proxy'].ansible_host }}/32
+WebUI\BanDuration=3600
+WebUI\MaxAuthenticationFailCount=5
+WebUI\SessionTimeout=3600
+WebUI\HTTPS\Enabled=true
+WebUI\HTTPS\CertificatePath=/certs/{{ inventory_hostname }}.fullchain.crt
+WebUI\HTTPS\KeyPath=/certs/{{ inventory_hostname }}.key
+{# Off on purpose: with it on, qBittorrent takes the client IP from X-Forwarded-For and the
+   proxy whitelist above never matches. Host header check would reject the compose-network
+   name the *arr apps use. #}
+WebUI\ReverseProxySupportEnabled=false
+WebUI\HostHeaderValidation=false
+WebUI\CSRFProtection=true
+WebUI\ClickjackingProtection=true
+WebUI\SecureCookie=true
+WebUI\UseUPnP=false
+{# VueTorrent, installed by the DOCKER_MODS entry in docker-compose.yml. #}
+WebUI\AlternativeUIEnabled=true
+WebUI\RootFolder=/vuetorrent

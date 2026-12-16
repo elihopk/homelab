@@ -32,6 +32,8 @@
     DEBIAN_FRONTEND: noninteractive
     UCF_FORCE_CONFFOLD: "1"
     NEEDRESTART_MODE: a
+  vars:
+    deploy_nocow_path: /var/lib/pve/local-nocow
   tasks:
     - name: Keep apt Non-Interactive
       ansible.builtin.include_role:
@@ -256,6 +258,58 @@
           ansible.builtin.pause:
             seconds: 10
 
+    # Proxmox can't hide a guest, so superseded templates (kept for their linked clones)
+    # go into the "retired-templates" pool and get a "superseded" tag: Pool View keeps them
+    # out of the way, and a GUI user with NoAccess on /pool/retired-templates won't see them.
+    - name: Find Superseded debian-ci Templates
+      ansible.builtin.set_fact:
+        deploy_superseded_templates: >-
+          {{ deploy_cluster_vms.proxmox_vms
+             | selectattr('node', 'equalto', inventory_hostname)
+             | selectattr('template')
+             | selectattr('name', 'match', '^debian-ci')
+             | rejectattr('vmid', 'equalto', deploy_template_vmid | int)
+             | list }}
+
+    - name: Retire Superseded debian-ci Templates
+      when: deploy_superseded_templates | length > 0
+      block:
+        - name: Create retired-templates Pool
+          community.proxmox.proxmox_pool:
+            api_host: "{{ ansible_host }}"
+            api_user: root@pam
+            api_password: "{{ proxmox_servers.proxmox_password }}"
+            validate_certs: true
+            poolid: retired-templates
+            comment: Old debian-ci templates kept for their linked clones
+            state: present
+
+        - name: Move Superseded Templates into retired-templates Pool
+          community.proxmox.proxmox_pool_member:
+            api_host: "{{ ansible_host }}"
+            api_user: root@pam
+            api_password: "{{ proxmox_servers.proxmox_password }}"
+            validate_certs: true
+            poolid: retired-templates
+            members: "{{ deploy_superseded_templates | map(attribute='vmid') | map('string') | map('community.general.dict_kv', 'vm') | list }}"
+            allow_move: true
+            state: present
+
+        - name: Tag Superseded Templates
+          community.proxmox.proxmox_kvm:
+            api_host: "{{ ansible_host }}"
+            api_user: root@pam
+            api_password: "{{ proxmox_servers.proxmox_password }}"
+            validate_certs: true
+            vmid: "{{ item.vmid }}"
+            node: "{{ inventory_hostname }}"
+            tags: [superseded]
+            update: true
+          loop: "{{ deploy_superseded_templates }}"
+          loop_control:
+            label: "{{ item.vmid }} {{ item.name }}"
+          when: "'superseded' not in (item.tags | default('') | split(';'))"
+
     - name: Create VMs
       community.proxmox.proxmox_kvm:
         api_host: "{{ ansible_host }}"
@@ -269,7 +323,11 @@
         clone: "{{ deploy_template_name }}"
         format: unspecified
         full: false
-      when: hostvars[item].proxmox_host == inventory_hostname
+        # The module gives up after 30s by default, but Proxmox keeps cloning in the
+        # background, and a re-run then sees the VM as existing (not "cloned this run") and
+        # skips its cloud-init/iGPU setup. On busy HDDs (e.g. btrfs still freeing a deleted
+        # disk) even a linked clone can take minutes.
+        timeout: 900
       loop: "{{ groups['vms'] }}"
       register: deploy_vm_clones
 
@@ -375,6 +433,68 @@
       ansible.builtin.pause:
         seconds: 10
 
+    # nocow storage for VM data disks that are rewritten all the time (media1's library and
+    # downloads). btrfs copy-on-write writes every changed block somewhere new, so a big,
+    # constantly rewritten image ends up in millions of pieces, and on HDDs every piece is a
+    # seek. A subvolume flagged +C makes every new file in it nocow (overwrite in place, no
+    # btrfs checksums or compression for those files). Root disks stay on local-btrfs.
+    - name: Create nocow Subvolume for VM Data Disks
+      ansible.builtin.command: btrfs subvolume create {{ deploy_nocow_path }}
+      args:
+        creates: "{{ deploy_nocow_path }}"
+
+    - name: Check nocow Flag on Data Disk Subvolume
+      ansible.builtin.command: lsattr -d {{ deploy_nocow_path }}
+      register: deploy_nocow_attr
+      changed_when: false
+
+    # Only affects files created afterwards, so it has to be set while the subvolume is empty.
+    - name: Set nocow Flag on Data Disk Subvolume
+      ansible.builtin.command: chattr +C {{ deploy_nocow_path }}
+      when: "'C' not in deploy_nocow_attr.stdout.split()[0]"
+      changed_when: true
+
+    - name: Add nocow Directory Storage
+      community.proxmox.proxmox_storage:
+        api_host: "{{ ansible_host }}"
+        api_user: root@pam
+        api_password: "{{ proxmox_servers.proxmox_password }}"
+        validate_certs: true
+        name: local-nocow
+        type: dir
+        dir_options:
+          path: "{{ deploy_nocow_path }}"
+          format: raw
+        content: ["images"]
+        state: present
+      run_once: true  # noqa: run-once[task] - storage.cfg is cluster-wide; linear strategy
+
+    # Second disk (scsi1) for VMs that set proxmox_data_disk_size (GiB): media1's library and
+    # downloads share it so imports are hardlinks/renames, not copies. Sparse, so it only uses
+    # what's written. Excluded from vzdump; the data is re-downloadable. create: regular only
+    # updates options if scsi1 already exists (it never resizes or replaces it).
+    - name: Add Data Disks
+      community.proxmox.proxmox_disk:
+        api_host: "{{ ansible_host }}"
+        api_user: root@pam
+        api_password: "{{ proxmox_servers.proxmox_password }}"
+        validate_certs: true
+        vmid: "{{ hostvars[item].vmid }}"
+        disk: scsi1
+        storage: local-nocow
+        size: "{{ hostvars[item].proxmox_data_disk_size }}"
+        format: raw
+        iothread: true
+        discard: "on"
+        backup: false
+        create: regular
+        timeout: 900
+        state: present
+      when:
+        - hostvars[item].proxmox_host == inventory_hostname
+        - hostvars[item].proxmox_data_disk_size is defined
+      loop: "{{ groups['vms'] }}"
+
     # Runs for every VM (new or existing): already-running VMs are left alone, stopped ones
     # are started. A fresh clone can still hold a clone/resize lock for a few seconds, which
     # makes the start call fail, so retry instead of dropping this hypervisor from the play.
@@ -403,15 +523,48 @@
       run_once: true  # noqa: run-once[task] - plays here use the default linear strategy
       loop: "{{ groups['proxmox_servers'] | map('extract', hostvars) | map(attribute='deploy_new_vms', default=[]) | flatten | unique }}"
 
-    - name: Wait for all VMs to be reachable via SSH
-      ansible.builtin.wait_for_connection:
+    # Each hypervisor handles only its own VMs, so a VM whose hypervisor failed earlier
+    # shows up as that hypervisor's error instead of a 5-minute wait on the other one.
+    #
+    # One YubiKey touch per VM: wait_for_connection resets the SSH ControlMaster before every
+    # attempt, so each retry was a new login (a new touch). Instead, wait for sshd with a plain
+    # TCP check (no login), then log in once with ping. That opens the persistent ControlMaster
+    # socket (ControlPersist=2h) that every later play in this run reuses without a touch.
+    - name: Wait for sshd on VMs
+      ansible.builtin.wait_for:
+        host: "{{ hostvars[item].ansible_host }}"
+        port: 22
+        search_regex: OpenSSH
         delay: 5
         timeout: 300
-      delegate_to: "{{ item }}"
-      # Each hypervisor waits only for its own VMs, so a VM whose hypervisor failed earlier
-      # shows up as that hypervisor's error instead of a 5-minute wait on the other one.
+      delegate_to: localhost
+      become: false
       when: hostvars[item].proxmox_host == inventory_hostname
       loop: "{{ groups['vms'] }}"
+
+    # cloud-init installs the keys before sshd starts, so this normally succeeds first time.
+    - name: Open SSH Connection to Each VM (one YubiKey touch each)
+      ansible.builtin.ping:
+      delegate_to: "{{ item }}"
+      when: hostvars[item].proxmox_host == inventory_hostname
+      loop: "{{ groups['vms'] }}"
+      ignore_unreachable: true
+      register: deploy_vm_ssh
+
+    - name: Collect VMs Not Ready for SSH Yet
+      ansible.builtin.set_fact:
+        deploy_vms_not_ready: "{{ deploy_vm_ssh.results | selectattr('unreachable', 'defined') | selectattr('unreachable') | map(attribute='item') | list }}"
+
+    - name: Give Slow VMs a Moment
+      ansible.builtin.pause:
+        seconds: 30
+      when: groups['proxmox_servers'] | map('extract', hostvars) | map(attribute='deploy_vms_not_ready', default=[]) | flatten | length > 0
+
+    # Second and last try: a VM still unreachable here fails its hypervisor's run.
+    - name: Retry SSH to VMs That Were Not Ready
+      ansible.builtin.ping:
+      delegate_to: "{{ item }}"
+      loop: "{{ deploy_vms_not_ready }}"
 
 - name: Distribute Local CA and Host Certificates to VMs
   hosts: vms

@@ -64,7 +64,7 @@ style VIRT1 fill:#fff4e8,stroke:#d97a00,stroke-width:2px
 style OPN fill:#ffe9db,stroke:#cc5200,stroke-width:2px
 
 subgraph VIRT2["🟥 virt2 • 10.0.1.2 • Proxmox"]
-  V2_MEDIA1["🎬 <b>media1</b><br/>VMID 201 • 10.0.1.21<br/>4 Cores • 16GB RAM • 7TB Disk • iGPU passthrough<br/>Docker - Plex, Radarr, Sonarr, Prowlarr, Bazarr, Seerr,<br/>Tautulli, SABnzbd, DelugeVPN, nginx TLS sidecar"]
+  V2_MEDIA1["🎬 <b>media1</b><br/>VMID 201 • 10.0.1.21<br/>4 Cores • 16GB RAM • 100GB Disk + 7TB nocow Data Disk • iGPU passthrough<br/>Docker - Plex, Radarr, Sonarr, Prowlarr, Bazarr, Seerr,<br/>Tautulli, SABnzbd, qBittorrent + gluetun, nginx TLS sidecar"]
   V2_DB1["🗄️ <b>db1</b><br/>VMID 202 • 10.0.1.22<br/>4 Cores • 8GB RAM • 100GB Disk<br/>Bare Metal - PostgreSQL (TLS only), postgres_exporter"]
   V2_OWNCLOUD["☁️ <b>owncloud</b><br/>VMID 203 • 10.0.1.23<br/>2 Cores • 4GB RAM • 1TB Disk<br/>Docker - oCIS, oCIS collaboration, Collabora"]
   V2_SEARCH["🔎 <b>search</b><br/>VMID 204 • 10.0.1.24<br/>2 Cores • 2GB RAM • 30GB Disk<br/>Docker - SearXNG, Valkey"]
@@ -105,7 +105,7 @@ flowchart LR
   direct --> backends
   oidc --> backends
   subgraph backends["Backends over HTTPS (local CA)"]
-    media["media1<br/>Plex, *arr, SABnzbd,<br/>Deluge, Tautulli, Seerr"]
+    media["media1<br/>Plex, *arr, SABnzbd,<br/>qBittorrent, Tautulli, Seerr"]
     vw["vaultwarden"]
     budget["budget (Actual)"]
     oc["owncloud<br/>oCIS + Collabora"]
@@ -182,11 +182,11 @@ Each service play is tagged (`db`, `media`, `proxy`, ...), so `--tags` and `--li
 | `pki` | Local CA on the control node, host certs (plus `.pkcs8.key`, `.fullchain.crt`, `.pfx`) with auto-renewal, CA trust on every host, CA-signed pveproxy cert. |
 | `proxmox_sso` | Proxmox web UI login through Authelia (OpenID realm `authelia`, admin accounts). |
 | `firewall` | nftables host firewall (own table, own systemd unit) with an SSH-checked automatic rollback. |
-| `unattended_upgrades` | Daily Debian security updates; VMs reboot at 04:00 when needed (not media1 or the hypervisors). |
+| `unattended_upgrades` | Daily Debian security updates; VMs reboot at 04:00 when needed (not the hypervisors). |
 | `mail_relay` | msmtp as `sendmail` on VMs, relaying through maddy on the proxy. |
 | `db` | PostgreSQL (version pinned by `db_postgres_version`) with TLS-only LAN access, databases/roles from the vault, pgagent, postgres_exporter over the socket. |
 | `proxy` | Traefik, Authelia, CrowdSec LAPI (HTTPS) + Traefik bouncer plugin, Redis, maddy SMTP relay to Resend, logrotate; registers the router's CrowdSec agent and bouncer. |
-| `media` | Plex (iGPU), Radarr, Sonarr, Prowlarr, Bazarr, Seerr, Tautulli, SABnzbd, DelugeVPN (WireGuard), and an nginx TLS sidecar for Bazarr/Seerr. |
+| `media` | Plex (iGPU), Radarr, Sonarr, Prowlarr, Bazarr, Seerr, Tautulli, SABnzbd, qBittorrent (VueTorrent UI) behind a gluetun WireGuard VPN, and an nginx TLS sidecar for Bazarr/Seerr. |
 | `owncloud` | ownCloud Infinite Scale with Collabora (WOPI), CSP and app registry. |
 | `vaultwarden` | Vaultwarden, serving TLS itself. |
 | `budget` | Actual Budget with a CA-signed cert. |

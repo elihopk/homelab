@@ -30,6 +30,9 @@ db_config:
   # TLS to Postgres, verified against the local CA (mounted from crowdsec-tls/).
   sslmode: verify-full
   ssl_ca_cert: /etc/crowdsec-tls/ca.crt
+  # Cap CrowdSec's pool (default 100 = db1's whole max_connections). Dec 2026: slow queries
+  # piled up 53 connections, Postgres refused LAPI, and the fail-closed bouncer 429'd every site.
+  max_open_conns: 20
   flush:
     max_items: 5000
     max_age: 7d

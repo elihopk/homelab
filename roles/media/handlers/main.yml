@@ -1,0 +1,5 @@
+# Picks up the Docker drop-in (RequiresMountsFor the media data disk) for the next boot.
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+  become: true

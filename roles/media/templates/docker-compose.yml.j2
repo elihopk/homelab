@@ -16,17 +16,14 @@ services:
       # HOME=/root, which the app user can't read, and the connection fails.
       - PGSSLCERT=/nonexistent/postgresql.crt
       - PGSSLKEY=/nonexistent/postgresql.key
-    depends_on:
-      - "radarr"
-      - "sonarr"
     # No host port: tls-sidecar serves it over HTTPS on 6767.
     expose:
       - "6767"
     volumes:
       - ./certs:/certs:ro
       - ./bazarr/config:/config
-      - ./library/Movies:/movies
-      - ./library/TV:/tv
+      # Same /data paths as Sonarr/Radarr report, so no path mappings are needed.
+      - ./data:/data
     restart: unless-stopped
   radarr:
     image: ghcr.io/linuxserver/radarr:latest
@@ -39,14 +36,10 @@ services:
     user: "1000:994"
     environment:
       - PUID=1000
-      # Trust the host's CA bundle (public CAs + homelab CA) for outgoing HTTPS, e.g. Deluge.
+      # Trust the host's CA bundle (public CAs + homelab CA) for outgoing HTTPS, e.g. qBittorrent.
       - SSL_CERT_FILE=/host-certs/ca-certificates.crt
       - PGID=994
       - TZ=America/New_York
-    depends_on:
-      - "deluge"
-      - "prowlarr"
-      - "plex"
     # HTTPS only (EnableSsl in config.xml). Plain HTTP 7878 stays on the compose network.
     ports:
       - 9898:9898
@@ -54,10 +47,9 @@ services:
       - ./certs:/certs:ro
       - /etc/ssl/certs:/host-certs:ro
       - ./radarr/config:/config
-      - ./library/Movies:/movies
-      - ./downloads/torrent:/data
-      - ./downloads/nzb/complete:/downloads
-      - ./downloads/nzb/incomplete:/incomplete-downloads
+      # Downloads and library on one filesystem and one mount: imports are hardlinks
+      # (torrents keep seeding) or renames (usenet), never copies.
+      - ./data:/data
     restart: unless-stopped
   sonarr:
     image: ghcr.io/linuxserver/sonarr:latest
@@ -68,14 +60,10 @@ services:
     user: "1000:994"
     environment:
       - PUID=1000
-      # Trust the host's CA bundle (public CAs + homelab CA) for outgoing HTTPS, e.g. Deluge.
+      # Trust the host's CA bundle (public CAs + homelab CA) for outgoing HTTPS, e.g. qBittorrent.
       - SSL_CERT_FILE=/host-certs/ca-certificates.crt
       - PGID=994
       - TZ=America/New_York
-    depends_on:
-      - "deluge"
-      - "prowlarr"
-      - "plex"
     # HTTPS only (EnableSsl in config.xml). Plain HTTP 8989 stays on the compose network.
     ports:
       - 9899:9899
@@ -83,36 +71,70 @@ services:
       - ./certs:/certs:ro
       - /etc/ssl/certs:/host-certs:ro
       - ./sonarr/config:/config
-      - ./library/TV:/tv
-      - ./downloads/torrent:/data
-      - ./downloads/nzb/complete:/downloads
-      - ./downloads/nzb/incomplete:/incomplete-downloads
+      - ./data:/data
     restart: unless-stopped
-  deluge:
-    image: binhex/arch-delugevpn:2
-    container_name: deluge
-    sysctls:
-      - net.ipv4.conf.all.src_valid_mark=1
-    privileged: true
+  # VPN tunnel (TorGuard WireGuard) for qBittorrent. qBittorrent shares this container's
+  # network namespace, so its ports are published here, and if the tunnel drops gluetun's
+  # firewall (kill switch) blocks everything except the LAN subnets below.
+  gluetun:
+    image: qmcgaw/gluetun:v3
+    container_name: gluetun
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
     environment:
-      - VPN_ENABLED=yes
-      - VPN_PROV=custom
-      - VPN_CLIENT=wireguard
-      - ENABLE_PRIVOXY=yes
-      - LAN_NETWORK=10.0.1.0/24,10.0.2.0/24
-      - DEBUG=false
-      - NAME_SERVERS=8.8.8.8,8.8.4.4
+      - VPN_SERVICE_PROVIDER=custom
+      - VPN_TYPE=wireguard
+      - WIREGUARD_MTU=1390
+      # DNS over TLS through the tunnel (gluetun's default, pinned so it can't drift).
+      - DNS_UPSTREAM_RESOLVER_TYPE=dot
+      # Replies to the web UI (Traefik on proxy, LAN clients) leave via eth0, not the tunnel.
+      - FIREWALL_OUTBOUND_SUBNETS=10.0.1.0/24,10.0.2.0/24
+{% if media_vpn_forwarded_port %}
+      # TorGuard forwarded port: open it on the tunnel for incoming peers.
+      - FIREWALL_VPN_INPUT_PORTS={{ media_vpn_forwarded_port }}
+{% endif %}
+      - TZ=America/New_York
+    networks:
+      default:
+        # Radarr/Sonarr reach qBittorrent as https://qbittorrent:8080 (cert SAN DNS:qbittorrent).
+        aliases:
+          - qbittorrent
+    # qBittorrent web UI, HTTPS (WebUI\HTTPS in qBittorrent.conf).
+    ports:
+      - {{ media_qbittorrent_webui_port }}:{{ media_qbittorrent_webui_port }}
+    volumes:
+      - ./gluetun/wireguard/wg0.conf:/gluetun/wireguard/wg0.conf:ro
+    restart: unless-stopped
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    # All traffic goes through gluetun; no network of its own.
+    network_mode: "service:gluetun"
+    # Watchtower: restart qBittorrent whenever gluetun is recreated (an update), otherwise it
+    # keeps pointing at the old, gone network namespace and has no network at all.
+    labels:
+      - com.centurylinklabs.watchtower.depends-on=gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        # Compose recreates/restarts qBittorrent whenever it recreates gluetun; otherwise
+        # qBittorrent stays attached to the old, gone namespace with no network.
+        restart: true
+    environment:
       - PUID=1000
       - PGID=994
       - TZ=America/New_York
-    # Web UI is HTTPS (web.conf "https": true).
-    ports:
-      - 8112:8112
+      - WEBUI_PORT={{ media_qbittorrent_webui_port }}
+      # VueTorrent web UI, installed to /vuetorrent (WebUI\RootFolder in qBittorrent.conf).
+      - DOCKER_MODS=ghcr.io/vuetorrent/vuetorrent-lsio-mod:latest
     volumes:
       - ./certs:/certs:ro
-      - ./downloads/torrent:/data
-      - ./delugevpn/config:/config
-      - /etc/localtime:/etc/localtime:ro
+      - ./qbittorrent/config:/config
+      # Whole /data tree (not just torrents), same path as Radarr/Sonarr see, so imports
+      # are hardlinks and the torrent keeps seeding from the same blocks.
+      - ./data:/data
     restart: unless-stopped
   prowlarr:
     container_name: prowlarr
@@ -122,6 +144,8 @@ services:
     image: lscr.io/linuxserver/prowlarr:latest
     environment:
       - PUID=1000
+      # Trust the host's CA bundle (public CAs + homelab CA) for outgoing HTTPS, e.g. qBittorrent.
+      - SSL_CERT_FILE=/host-certs/ca-certificates.crt
       - PGID=994
       - TZ=America/New_York
     # HTTPS only (EnableSsl in config.xml). Plain HTTP 9696 stays on the compose network.
@@ -129,6 +153,7 @@ services:
       - 6969:6969
     volumes:
       - ./certs:/certs:ro
+      - /etc/ssl/certs:/host-certs:ro
       - ./prowlarr:/config
     restart: unless-stopped
   plex:
@@ -151,8 +176,10 @@ services:
     volumes:
       - ./certs:/certs:ro
       - ./plex/config:/config
-      - ./plex/transcode:/transcode
-      - ./library:/library
+      - ./data/media:/data/media
+    # Transcoder scratch files in RAM: pure churn, no reason to write them to disk.
+    tmpfs:
+      - /transcode:size=6g
   seerr:
     # Seerr (merged successor of Jellyseerr/Overseerr). It migrates an existing Jellyseerr
     # config and database on first start. No native HTTPS: tls-sidecar fronts it on 5055.
@@ -199,8 +226,6 @@ services:
       - PUID=1000
       - PGID=994
       - TZ=America/New_York
-    depends_on:
-      - "plex"
     # Port 8181 is HTTPS (enable_https in config.ini).
     ports:
       - 8181:8181
@@ -225,8 +250,7 @@ services:
     volumes:
       - ./certs:/certs:ro
       - ./sabnzbd/config:/config
-      - ./downloads/nzb/complete:/downloads
-      - ./downloads/nzb/incomplete:/incomplete-downloads
+      - ./data/usenet:/data/usenet
   # HTTPS front for Bazarr and Seerr, which can't serve TLS themselves.
   tls-sidecar:
     image: nginx:1-alpine

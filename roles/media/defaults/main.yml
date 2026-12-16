@@ -1,0 +1,24 @@
+# The nocow data disk deploy-homelab.yml attaches as scsi1 (proxmox_data_disk_size).
+media_data_device: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
+# Library + downloads; mounted into the containers as /data.
+media_data_dir: "/home/{{ ansible_user }}/data"
+
+# qBittorrent (runs inside gluetun's network namespace; see docker-compose.yml.j2).
+media_qbittorrent_webui_port: 8080
+media_qbittorrent_webui_username: admin
+# Seeding goal, whichever is reached first; then the torrent stops and Radarr/Sonarr clean it up.
+# Only public trackers are used; a private tracker with seeding rules needs a seed goal on its Prowlarr indexer.
+media_qbittorrent_max_ratio: 0
+media_qbittorrent_max_seeding_minutes: 0
+media_qbittorrent_max_active_downloads: 3
+media_qbittorrent_max_active_uploads: 5
+media_qbittorrent_max_active_torrents: 8
+# Category name -> save path. Names match the Category field in Radarr/Sonarr's download client.
+media_qbittorrent_categories:
+  radarr:
+    save_path: /data/torrents/movies
+  tv-sonarr:
+    save_path: /data/torrents/tv
+# TorGuard forwarded port, if one is assigned to the VPN IP (member area > Port Forwarding).
+# Empty = no inbound peers (same as Deluge had). Set it to open the port in gluetun and qBittorrent.
+media_vpn_forwarded_port: ""

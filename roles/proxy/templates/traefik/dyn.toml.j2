@@ -83,18 +83,18 @@
       middlewares = ["chain-authelia"]
       [http.routers.sonarr-https.tls]
 
-    # Deluge
-    [http.routers.deluge]
-      rule = "Host(`deluge.hopk.net`)"
+    # qBittorrent (VueTorrent UI)
+    [http.routers.qbittorrent]
+      rule = "Host(`qbittorrent.hopk.net`)"
       entryPoints = ["http"]
       middlewares = ["https-redirect"]
-      service = "deluge"
-    [http.routers.deluge-https]
-      rule = "Host(`deluge.hopk.net`)"
+      service = "qbittorrent"
+    [http.routers.qbittorrent-https]
+      rule = "Host(`qbittorrent.hopk.net`)"
       entryPoints = ["https"]
-      service = "deluge"
+      service = "qbittorrent"
       middlewares = ["chain-authelia"]
-      [http.routers.deluge-https.tls]
+      [http.routers.qbittorrent-https.tls]
 
     # Prowlarr
     [http.routers.prowlarr]
@@ -296,9 +296,9 @@
       [[http.services.sonarr.loadBalancer.servers]]
         url = "https://{{ hostvars['media1'].ansible_host }}:9899"
 
-    [http.services.deluge.loadBalancer]
-      [[http.services.deluge.loadBalancer.servers]]
-        url = "https://{{ hostvars['media1'].ansible_host }}:8112"
+    [http.services.qbittorrent.loadBalancer]
+      [[http.services.qbittorrent.loadBalancer.servers]]
+        url = "https://{{ hostvars['media1'].ansible_host }}:8080"
 
     [http.services.prowlarr.loadBalancer]
       [[http.services.prowlarr.loadBalancer.servers]]

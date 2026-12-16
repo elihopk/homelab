@@ -6,8 +6,10 @@ crowdsec_allowlist: "10.0.1.0/24 10.0.2.0/24 10.0.4.0/24 162.0.177.14"
 
 default_gateway: "10.0.1.254"
 
-deluge_wireguard_address: "10.13.37.41/24"
-deluge_wireguard_endpoint: "146.70.137.146:1443"
+# TorGuard WireGuard tunnel used by gluetun on media1 (private key: vault vpn_wireguard_private_key).
+vpn_wireguard_address: "10.13.37.41/24"
+vpn_wireguard_endpoint: "146.70.137.146:1443"
+vpn_wireguard_public_key: "tB3l05tVDZqByNo5WPkkpbzHqQ4ISvEvuMy2PxYQl2w="
 
 backup_borg_repo: "ssh://u456419@u456419.your-storagebox.de:23/./hopknet/borg"
 

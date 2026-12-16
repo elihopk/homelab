@@ -680,7 +680,7 @@ commands:
           - {{ ssh }} {{ at('media1') }} "sqlite3 {{ hostvars['media1'].config_dest }}/sabnzbd/config/admin/history1.db '.backup \"{{ hostvars['media1'].config_dest }}/sabnzbd/config/admin/history1.bak.db\"'"
           - {{ ssh }} {{ at('budget') }} "sudo sqlite3 {{ hostvars['budget'].config_dest }}/server-files/account.sqlite '.backup \"{{ hostvars['budget'].config_dest }}/server-files/account.bak.sqlite\"'"
           - {{ ssh }} {{ at('budget') }} "sudo sqlite3 {{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.sqlite '.backup \"{{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.bak.sqlite\"'"
-          - {{ rsync }} --exclude downloads --exclude library --exclude plex/transcode --exclude "plex/config/Library/Application Support/Plex Media Server/Cache" {{ at('media1') }}:{{ hostvars['media1'].config_dest }} /backup/
+          - {{ rsync }} --exclude data --exclude downloads --exclude library --exclude plex/transcode --exclude "plex/config/Library/Application Support/Plex Media Server/Cache" {{ at('media1') }}:{{ hostvars['media1'].config_dest }} /backup/
           - {{ rsync }} --exclude redis {{ at('proxy') }}:{{ hostvars['proxy'].config_dest }} /backup/
           - {{ rsync }} {{ at('vaultwarden') }}:{{ hostvars['vaultwarden'].config_dest }} /backup/
           - {{ rsync }} {{ at('budget') }}:{{ hostvars['budget'].config_dest }} /backup/
@@ -691,12 +691,15 @@ commands:
           - {{ rsync }} --exclude cache {{ at('search') }}:{{ hostvars['search'].config_dest }} /backup/
           - {{ rsync }} {{ at('misc') }}:{{ hostvars['misc'].config_dest }} /backup/
           - {{ rsync }} {{ at('monitor') }}:{{ hostvars['monitor'].config_dest }} /backup/
-          - mv -f /backup/media/tautulli/config/tautulli.bak.db /backup/media/tautulli/config/tautulli.db
-          - mv -f "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.bak.db" "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.db"
-          - mv -f "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.bak.db" "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.db"
-          - mv -f /backup/media/sabnzbd/config/admin/history1.bak.db /backup/media/sabnzbd/config/admin/history1.db
-          - mv -f /backup/actual/server-files/account.bak.sqlite /backup/actual/server-files/account.sqlite
-          - mv -f /backup/actual/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.bak.sqlite /backup/actual/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.sqlite
+          # Swap in the clean .backup copies. Also drop the -wal/-shm files rsync copied from
+          # the live database: next to the clean copy SQLite would replay that unrelated
+          # journal on open and fail or corrupt it (this broke the Dec 2026 Plex restore).
+          - mv -f /backup/media/tautulli/config/tautulli.bak.db /backup/media/tautulli/config/tautulli.db && rm -f "/backup/media/tautulli/config/tautulli.db-wal" "/backup/media/tautulli/config/tautulli.db-shm" "/backup/media/tautulli/config/tautulli.db-journal"
+          - mv -f "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.bak.db" "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.db" && rm -f "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.db-wal" "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.db-shm" "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.db-journal"
+          - mv -f "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.bak.db" "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.db" && rm -f "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.db-wal" "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.db-shm" "/backup/media/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.db-journal"
+          - mv -f /backup/media/sabnzbd/config/admin/history1.bak.db /backup/media/sabnzbd/config/admin/history1.db && rm -f "/backup/media/sabnzbd/config/admin/history1.db-wal" "/backup/media/sabnzbd/config/admin/history1.db-shm" "/backup/media/sabnzbd/config/admin/history1.db-journal"
+          - mv -f /backup/actual/server-files/account.bak.sqlite /backup/actual/server-files/account.sqlite && rm -f "/backup/actual/server-files/account.sqlite-wal" "/backup/actual/server-files/account.sqlite-shm" "/backup/actual/server-files/account.sqlite-journal"
+          - mv -f /backup/actual/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.bak.sqlite /backup/actual/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.sqlite && rm -f "/backup/actual/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.sqlite-wal" "/backup/actual/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.sqlite-shm" "/backup/actual/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.sqlite-journal"
           - cp -R {{ config_dest }} /backup/
 
     - after: everything

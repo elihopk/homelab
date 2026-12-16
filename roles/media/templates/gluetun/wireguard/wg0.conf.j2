@@ -1,0 +1,12 @@
+# TorGuard WireGuard tunnel for gluetun (VPN_SERVICE_PROVIDER=custom). Regenerate in the
+# TorGuard member area (Tools > Config Generator > WireGuard) and update the vpn_wireguard_*
+# vars if TorGuard rotates the server key or you pick another server.
+[Interface]
+PrivateKey = {{ vpn_wireguard_private_key }}
+Address = {{ vpn_wireguard_address }}
+
+[Peer]
+PublicKey = {{ vpn_wireguard_public_key }}
+AllowedIPs = 0.0.0.0/0
+Endpoint = {{ vpn_wireguard_endpoint }}
+PersistentKeepalive = 25

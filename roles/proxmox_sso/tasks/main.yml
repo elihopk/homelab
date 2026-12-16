@@ -72,3 +72,41 @@
   register: proxmox_sso_acl_result
   changed_when: "'changed' in proxmox_sso_acl_result.stdout"
   run_once: true
+
+# Superseded debian-ci templates are moved into this pool by deploy-homelab.yml. NoAccess on
+# the pool overrides Administrator on / for its members, so they drop out of the Authelia
+# admins' UI. root@pam (break-glass, and what Ansible uses) still sees and manages them.
+- name: Create retired-templates Pool
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if pveum pool list --output-format json \
+        | perl -MJSON::PP -0e 'exit !grep { $_->{poolid} eq $ARGV[0] } @{decode_json(<STDIN>)}' \
+          '{{ proxmox_sso_retired_pool }}'; then
+      echo unchanged
+    else
+      pveum pool add {{ proxmox_sso_retired_pool }} --comment "Old debian-ci templates kept for their linked clones"
+      echo changed
+    fi
+  args:
+    executable: /bin/bash
+  register: proxmox_sso_pool_result
+  changed_when: "'changed' in proxmox_sso_pool_result.stdout"
+  run_once: true
+
+- name: Hide retired-templates Pool from Authelia Admins
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if pveum acl list --output-format json \
+        | perl -MJSON::PP -0e 'exit !grep { $_->{path} eq $ARGV[2] && $_->{ugid} eq $ARGV[0] && $_->{roleid} eq $ARGV[1] } @{decode_json(<STDIN>)}' \
+          '{{ item }}@{{ proxmox_sso_realm }}' NoAccess '/pool/{{ proxmox_sso_retired_pool }}'; then
+      echo unchanged
+    else
+      pveum acl modify /pool/{{ proxmox_sso_retired_pool }} --users {{ item }}@{{ proxmox_sso_realm }} --roles NoAccess
+      echo changed
+    fi
+  args:
+    executable: /bin/bash
+  loop: "{{ proxmox_sso_admins }}"
+  register: proxmox_sso_hide_result
+  changed_when: "'changed' in proxmox_sso_hide_result.stdout"
+  run_once: true

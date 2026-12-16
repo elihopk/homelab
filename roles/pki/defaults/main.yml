@@ -20,10 +20,10 @@ pki_extra_sans:
   budget: ["DNS:budget.hopk.net"]
   # Plex only serves the custom cert when the SNI matches customCertificateDomain (plex.hopk.net).
   media1: ["DNS:plex.hopk.net", "DNS:radarr.hopk.net", "DNS:sonarr.hopk.net", "DNS:prowlarr.hopk.net",
-           "DNS:bazarr.hopk.net", "DNS:deluge.hopk.net", "DNS:sabnzbd.hopk.net", "DNS:tautulli.hopk.net",
+           "DNS:bazarr.hopk.net", "DNS:qbittorrent.hopk.net", "DNS:sabnzbd.hopk.net", "DNS:tautulli.hopk.net",
            "DNS:request.hopk.net",
-           # Radarr/Sonarr reach Deluge over the compose network as https://deluge:8112
-           "DNS:deluge"]
+           # Radarr/Sonarr reach qBittorrent over the compose network as https://qbittorrent:8080
+           "DNS:qbittorrent"]
   vaultwarden: ["DNS:vw.hopk.net"]
   search: ["DNS:search.hopk.net"]
   resume: ["DNS:resume.hopk.net"]

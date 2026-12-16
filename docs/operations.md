@@ -55,7 +55,7 @@ Runs no longer remove every container. Compose recreates containers whose compos
 ---
 
 ## Automatic Security Updates
-`unattended-upgrades` installs Debian security updates daily on every VM and both hypervisors (not the router). VMs reboot at 04:00 when an update needs it, except media1 while it is on legacy BIOS (with its large GPT disk it may fail to boot after an update; the fix is to switch it to UEFI with an EFI disk in Proxmox, then set `unattended_upgrades_reboot: true` in its host vars). New VMs are cloned from a UEFI template. The hypervisors never reboot on their own; `update-services.yml` reboots them one at a time. Failures are mailed to the owner through the maddy relay (VMs) or Proxmox's own postfix (hypervisors). Other repos (Docker, Proxmox) are still updated by `update-services.yml`.
+`unattended-upgrades` installs Debian security updates daily on every VM and both hypervisors (not the router). VMs reboot at 04:00 when an update needs it. Every VM, media1 included, is cloned from a UEFI template. The hypervisors never reboot on their own; `update-services.yml` reboots them one at a time. Failures are mailed to the owner through the maddy relay (VMs) or Proxmox's own postfix (hypervisors). Other repos (Docker, Proxmox) are still updated by `update-services.yml`.
 
 ---
 
@@ -113,6 +113,37 @@ ansible-vault edit group_vars/all/secrets.yml
 Re‑run the affected plays.
 
 ---
+
+## Torrents (qBittorrent + gluetun)
+
+qBittorrent on media1 has no network of its own: it runs inside the `gluetun` container's
+network namespace (TorGuard WireGuard, `VPN_SERVICE_PROVIDER=custom`). If the tunnel drops,
+gluetun's firewall blocks all traffic except replies to the LAN, and qBittorrent is also bound
+to `tun0`. The web UI (VueTorrent) is `https://qbittorrent.hopk.net` (Authelia) or
+`https://media1:8080` on the LAN. Through `qbittorrent.hopk.net` Authelia (2FA) is the only
+login: qBittorrent skips its own for the proxy's IP (`WebUI\AuthSubnetWhitelist`, with
+reverse-proxy support off so it sees that IP). Direct :8080 and the *arr apps use the password.
+
+- **Web UI password**: the vault holds qBittorrent's hash, not the password. Generate a random
+  password and its hash in one go, then paste the second line into the vault and the password
+  into Radarr/Sonarr/Prowlarr (and your password manager):
+  `python3 -c 'import base64,hashlib,os,secrets; p=secrets.token_urlsafe(24); s=os.urandom(16); h=hashlib.pbkdf2_hmac("sha512",p.encode(),s,100000); print("password:", p); print("qbittorrent_webui_password_pbkdf2: \"@ByteArray(%s:%s)\"" % (base64.b64encode(s).decode(), base64.b64encode(h).decode()))'`
+- **Check the VPN**: `docker exec gluetun wget -qO- https://ipinfo.io/ip` should show a
+  TorGuard IP, and `docker logs gluetun` should end with a healthy tunnel. TorGuard's
+  "Check my torrent IP" magnet link shows the address peers see.
+- **Change server / rotate keys**: generate a WireGuard config in the TorGuard member area,
+  then update `vpn_wireguard_address`, `vpn_wireguard_endpoint`, `vpn_wireguard_public_key`
+  (config_vars.yml) and `vpn_wireguard_private_key` (vault), and re-run `--tags media`.
+- **Port forwarding**: gluetun can't request a port from TorGuard automatically. If TorGuard
+  assigns one to the VPN IP, set `media_vpn_forwarded_port` (media role defaults or host vars); it
+  opens the port in gluetun and sets qBittorrent's listening port.
+- **Leech only / cleanup**: qBittorrent stops a torrent as soon as it completes (ratio and
+  seeding time limits are 0: `media_qbittorrent_max_ratio`, `media_qbittorrent_max_seeding_minutes`).
+  A private tracker with seeding rules needs its seed ratio/time set on the Prowlarr indexer,
+  which overrides these per torrent. Radarr/Sonarr then remove it
+  ("Remove Completed" on the download client). The library copy is a hardlink, so it stays.
+- `qBittorrent.conf` and `categories.json` are templated: settings changed in the UI are
+  reverted on the next run. Change the role defaults instead.
 
 ## Outbound Mail
 Everything mails through maddy on the proxy (`smtp.hopk.net:587`, STARTTLS with the Let's Encrypt wildcard cert, login `relay@hopk.net` / vault `smtp_relay_password`). maddy relays to Resend (`smtp.resend.com:587` with STARTTLS, user `resend`, vault `resend_api_key`). Senders: msmtp on every VM (cron, apt, unattended-upgrades, borgmatic failure mail), Watchtower, Authelia, Grafana and Reactive Resume. The hypervisors use Proxmox's own postfix instead.

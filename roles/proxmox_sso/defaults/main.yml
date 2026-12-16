@@ -8,3 +8,6 @@ proxmox_sso_client_id: proxmox
 proxmox_sso_admins:
   - ehopkins
 proxmox_sso_admin_role: Administrator
+# Pool that deploy-homelab.yml moves superseded debian-ci templates into; hidden (NoAccess)
+# from proxmox_sso_admins. Keep in sync with the pool name in deploy-homelab.yml.
+proxmox_sso_retired_pool: retired-templates

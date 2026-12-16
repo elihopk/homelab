@@ -1,9 +1,7 @@
 # Reboot at 04:00 when an update needs it (kernel, libc, ...). VMs only: rebooting a
 # hypervisor takes its VMs down, so virt1/virt2 are rebooted by update-services.yml.
-# media1 is excluded while it is still on legacy BIOS (it may not boot after an update,
-# see docs/operations.md, "Automatic Security Updates"); set this to true in its host vars
-# once it is on UEFI.
-unattended_upgrades_reboot: "{{ inventory_hostname in groups['vms'] and inventory_hostname not in groups['media_servers'] }}"
+# Every VM is cloned from the UEFI template (media1 too, since its Dec 2026 rebuild).
+unattended_upgrades_reboot: "{{ inventory_hostname in groups['vms'] }}"
 unattended_upgrades_reboot_time: "04:00"
 
 # VMs mail through roles/mail_relay. Proxmox uses its own postfix, which forwards root's

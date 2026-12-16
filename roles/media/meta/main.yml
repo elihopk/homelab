@@ -9,7 +9,8 @@ galaxy_info:
     - radarr
     - sonarr
     - bazarr
-    - deluge
+    - qbittorrent
+    - gluetun
     - sabnzbd
     - seerr
     - prowlarr
