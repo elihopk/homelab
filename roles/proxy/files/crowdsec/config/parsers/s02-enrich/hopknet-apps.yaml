@@ -10,9 +10,15 @@ filter: >-
 whitelist:
   reason: "HopkNET app (authenticated)"
   expression:
-    # Proxmox, Grafana, SearXNG, Mealie: two_factor in Authelia with no public bypass paths, so a
+    # Proxmox, SearXNG, Mealie: two_factor in Authelia with no public bypass paths, so a
     # 2xx/304 is a logged-in user. Proxmox's UI polls many distinct /api2/json/... paths.
-    - evt.Meta.traefik_router_name matches '^(virt|monitor|search|mealie)-https@' && (evt.Meta.http_status matches '^2[0-9][0-9]$' || evt.Meta.http_status == '304')
+    - evt.Meta.traefik_router_name matches '^(virt|search|mealie)-https@' && (evt.Meta.http_status matches '^2[0-9][0-9]$' || evt.Meta.http_status == '304')
+    # Grafana: the UI is two_factor, but /api/ bypasses Authelia for service account tokens.
+    # Grafana answers 401 there without a session or token, except /api/health and the public
+    # dashboard API, so those two are left out and stay visible to every scenario.
+    - >-
+      evt.Meta.traefik_router_name matches '^monitor-https@' && (evt.Meta.http_status matches '^2[0-9][0-9]$' || evt.Meta.http_status == '304')
+      && !(evt.Meta.http_path startsWith '/api/health' || evt.Meta.http_path startsWith '/api/public/')
     # *arr APIs bypass Authelia for nzb360 but require an API key (401 without one), so a
     # 2xx under /api/ means a valid key. Bad keys (401) still count toward brute force.
     - >-

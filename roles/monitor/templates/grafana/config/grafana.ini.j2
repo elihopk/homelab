@@ -588,7 +588,8 @@ revoke = true
 
 [service_accounts]
 # When set, Grafana will not allow the creation of tokens with expiry greater than this setting.
-token_expiration_day_limit =
+# Tokens work from the internet (/api bypasses Authelia), so none may live longer than 90 days.
+token_expiration_day_limit = 90
 
 [auth]
 # Login cookie name
@@ -912,7 +913,9 @@ use_refresh_token = false
 
 #################################### Basic Auth ##########################
 [auth.basic]
-enabled = true
+# Off: /api bypasses Authelia, so basic auth would let anyone guess the admin password over the
+# API. The login form, OIDC and service account tokens don't use it.
+enabled = false
 # This setting will enable a stronger password policy for user's password under basic auth.
 # The password will need to comply with the following password policy
 # 1. Have a minimum of 12 characters

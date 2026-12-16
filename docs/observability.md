@@ -83,3 +83,9 @@ Then add these to `group_vars/all/secrets.yml` and run `ansible-playbook homelab
 ## Maintenance
 - Monitor retention/storage for both metrics and logs.
 - Validate scrape/forwarding targets after host changes.
+
+## Grafana API access
+
+`https://monitor.hopk.net/api/` bypasses Authelia (rule in the proxy role's Authelia config) so scripts can use Grafana service account tokens from anywhere. The UI, `/login` and the OIDC callback stay behind Authelia two-factor. Grafana still checks every API call: basic auth is off in `grafana.ini`, so only tokens and a logged-in session work, and tokens can live at most 90 days (`token_expiration_day_limit`). CrowdSec still sees unauthenticated `/api` traffic (401s count toward brute force).
+
+To make a token: Administration > Users and access > Service accounts > Add service account, role Viewer (Editor only if the token should change dashboards), then Add service account token with an expiry. Use it as `Authorization: Bearer <token>`.

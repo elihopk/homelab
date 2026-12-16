@@ -737,6 +737,14 @@ access_control:
         - "group:admin"
       policy: two_factor
 
+    # Grafana HTTP API for service account tokens (dashboards as code, Claude). Grafana still
+    # authenticates every /api call itself; basic auth is off in grafana.ini, so only tokens
+    # and the session cookie work here. The UI, /login and the OIDC callback stay two_factor.
+    - domain: "monitor.hopk.net"
+      resources:
+        - "^/api/.*"
+      policy: bypass
+
     - domain: "monitor.hopk.net"
       subject:
         - "group:admin"
