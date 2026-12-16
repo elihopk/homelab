@@ -14,3 +14,46 @@
         name: qemu-guest-agent
         enabled: true
         state: started
+
+    # The virt2 HDD pool is slow at boot: the boot-time I/O storm makes
+    # "journalctl --flush" outrun systemd-journal-flush's 90s TimeoutSec, and later
+    # I/O stalls outlast journald's 3min watchdog (SIGABRT, corrupted system.journal).
+    - name: Create Drop-in Directories for journald Units
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}.service.d"
+        state: directory
+        mode: "0755"
+        owner: root
+        group: root
+      loop:
+        - systemd-journal-flush
+        - systemd-journald
+
+    - name: Raise systemd-journal-flush Start Timeout
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/systemd-journal-flush.service.d/10-homelab-timeout.conf
+        mode: "0644"
+        owner: root
+        group: root
+        content: |
+          # Managed by Ansible (roles/vm)
+          # The virt2 HDD pool is slow at boot; the 90s default times out.
+          [Service]
+          TimeoutStartSec=10min
+      notify:
+        - Reload systemd for journald drop-ins
+        - Restart systemd-journal-flush
+
+    - name: Raise systemd-journald Watchdog
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/systemd-journald.service.d/10-homelab-watchdog.conf
+        mode: "0644"
+        owner: root
+        group: root
+        content: |
+          # Managed by Ansible (roles/vm)
+          # I/O stalls on the HDD pool exceed the 3min watchdog and journald gets SIGABRT.
+          [Service]
+          WatchdogSec=10min
+      notify:
+        - Reload systemd for journald drop-ins

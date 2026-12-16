@@ -53,6 +53,32 @@
         group: root
       notify: Reload systemd
 
+    # node_exporter's unit (prometheus.prometheus) gets ProtectHome=yes when the VM is built,
+    # before this disk is mounted under /home. And /home/media is 0750, so the node-exp user
+    # can't statfs the mount even then (node_filesystem_device_error=1): give it
+    # CAP_DAC_READ_SEARCH (path lookup and read only, no writes).
+    - name: Let node_exporter See the Media Data Disk
+      block:
+        - name: Create node_exporter Drop-in Directory
+          ansible.builtin.file:
+            path: /etc/systemd/system/node_exporter.service.d
+            state: directory
+            mode: "0755"
+            owner: root
+            group: root
+
+        - name: Allow node_exporter to Read /home
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/node_exporter.service.d/media-data.conf
+            content: |
+              [Service]
+              ProtectHome=read-only
+              AmbientCapabilities=CAP_DAC_READ_SEARCH
+            mode: "0644"
+            owner: root
+            group: root
+          notify: Restart node_exporter
+
     # One tree, same paths in every container (/data/...), so hardlinks work across
     # downloads and library.
     - name: Create Media Data Directories
@@ -83,6 +109,7 @@
         - /home/{{ ansible_user }}/gluetun/wireguard
         - /home/{{ ansible_user }}/qbittorrent/config/qBittorrent
         - /home/{{ ansible_user }}/bazarr/config/config
+        - /home/{{ ansible_user }}/cleanuparr
         - /home/{{ ansible_user }}/seerr
         - /home/{{ ansible_user }}/plex/config/Library/Application Support/Plex Media Server
         - /home/{{ ansible_user }}/prowlarr/asp
@@ -101,6 +128,18 @@
         recurse: true
         owner: 1000
         group: 994
+
+    # Tautulli (PUID 1000) couldn't write /config/logs after the media1 rebuild: files came back
+    # owned by root and read-only (logs/ dr-x------, logs 0400), so it crash-looped on startup.
+    # u+rwX keeps everything else's mode; X only adds execute to directories.
+    - name: Give Tautulli Ownership of Its Config
+      ansible.builtin.file:
+        path: /home/{{ ansible_user }}/tautulli/config
+        state: directory
+        recurse: true
+        owner: 1000
+        group: 994
+        mode: u+rwX
 
     # Cert files for the services' own TLS (see roles/pki). public: true exposes
     # pki_pfx_passphrase to the Plex and *arr templates below.

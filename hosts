@@ -34,6 +34,8 @@ media_servers:
     proxmox_disk_size: 100
     # Library + downloads: one nocow disk (scsi1 on local-nocow), mounted at ~/data.
     proxmox_data_disk_size: 7168
+    # Write cap for that disk in MB/s, so downloads leave the virt2 HDD pool usable for db1 etc.
+    proxmox_data_disk_mbps_wr: 60
   hosts:
     media1:
       ansible_host: 10.0.1.21

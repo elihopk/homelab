@@ -1,8 +1,12 @@
-# UID of the Prometheus datasource made in the Grafana UI, used by the provisioned
-# alert rules. Find it in the datasource's edit URL:
-#   https://grafana.hopk.net/connections/datasources/edit/<uid>
-# Left empty, the alert rule is not deployed.
+# UIDs of the Prometheus and Loki datasources. Both are provisioned with these UIDs
+# (templates/grafana/provisioning/datasources), which are the ones the datasources got when
+# they were first made in the UI, so old links and the dashboards in files/ keep working.
+# Leaving the Prometheus UID empty skips the alert rules.
 monitor_grafana_prometheus_uid: "deu4k77tnqw3kf"
+monitor_grafana_loki_uid: "aeu4k90up32f4c"
+
+# Log retention in Loki (Prometheus keeps 30d, see docker-compose.yml.j2).
+monitor_loki_retention: 720h
 
 # Alert rule files in templates/grafana/provisioning/alerting/. searxng.yml holds the
 # email contact point the others route to, so keep it in the list.
@@ -10,3 +14,64 @@ monitor_grafana_alert_files:
   - searxng.yml
   - opnsense.yml
   - backup.yml
+  - hosts.yml
+  - storage.yml
+  - services.yml
+  - probes.yml
+  - mute-timings.yml
+
+# Optional Discord webhook (vault). When set, the provisioned contact point sends to
+# Discord as well as email.
+# grafana_discord_webhook_url: "https://discord.com/api/webhooks/..."
+
+# Blackbox probes. Public: every hostname Traefik serves (roles/proxy dyn.toml + auth).
+monitor_blackbox_public:
+  - auth
+  - bazarr
+  - budget
+  - cleanuparr
+  - mealie
+  - monitor
+  - oc
+  - office
+  - plex
+  - prowlarr
+  - qbittorrent
+  - radarr
+  - request
+  - resume
+  - sabnzbd
+  - search
+  - sonarr
+  - tautulli
+  - virt
+  - vw
+
+# Backends: the URL Traefik forwards to (keep in sync with dyn.toml's services).
+# module defaults to http_backend; site (the public name it serves) defaults to name.
+monitor_blackbox_backends:
+  - { name: bazarr, host: media1, port: 6767 }
+  - { name: cleanuparr, host: media1, port: 11011 }
+  - { name: radarr, host: media1, port: 9898 }
+  - { name: sonarr, host: media1, port: 9899 }
+  - { name: qbittorrent, host: media1, port: 8080 }
+  - { name: prowlarr, host: media1, port: 6969 }
+  - { name: plex, host: media1, port: 32400, module: http_backend_plex }
+  - { name: seerr, site: request, host: media1, port: 5055 }
+  - { name: tautulli, host: media1, port: 8181 }
+  - { name: sabnzbd, host: media1, port: 9090 }
+  - { name: vaultwarden, site: vw, host: vaultwarden, port: 8000 }
+  - { name: budget, host: budget, port: 5006 }
+  - { name: proxmox, site: virt, host: virt1, port: 8006 }
+  - { name: ocis, site: oc, host: owncloud, port: 9200 }
+  - { name: collabora, site: office, host: owncloud, port: 9980 }
+  - { name: resume, host: resume, port: 3000 }
+  - { name: mealie, host: misc, port: 9000 }
+  - { name: searxng, site: search, host: search, port: 8080 }
+
+# Exportarr (one container each on monitor, scraping the app's HTTPS API on media1).
+monitor_exportarr_apps:
+  - { app: sonarr, port: 9899, api_key_var: sonarr_api_key }
+  - { app: radarr, port: 9898, api_key_var: radarr_api_key }
+  - { app: prowlarr, port: 6969, api_key_var: prowlarr_api_key }
+  - { app: bazarr, port: 6767, api_key_var: bazarr_api_key }

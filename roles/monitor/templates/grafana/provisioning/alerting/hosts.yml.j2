@@ -1,0 +1,284 @@
+# Host health: replaces the old UI rules (CPU/RAM/CPU temp). Changes from those:
+# - RAM uses MemAvailable (MemFree ignores the page cache, so it was always "low").
+# - CPU temperature needs 15 minutes over 90C; the i5s boost to 100C for a minute or two,
+#   which fired the old 85C/5m rule about 50 times in two weeks.
+# - Guest CPU >90% for an hour is gone: it only ever caught the router and Plex transcodes.
+# - Failed queries keep the last state instead of alerting (execErrState: KeepLast).
+# Every rule routes straight to the provisioned contact point (searxng.yml), grouped per host.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: hosts
+    folder: Homelab
+    interval: 1m
+    rules:
+      - uid: host-down
+        title: Host down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                up{job="node"}
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+        for: 5m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.host }} is down (node_exporter unreachable for 5 minutes)"
+          description: "Check the VM in Proxmox. Nightly unattended-upgrade reboots take under 5 minutes, so they don't fire this."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: exporter-down
+        title: Metrics exporter down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                up{job!="node"}
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+        for: 15m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.job }} metrics on {{ $labels.instance }} unreachable for 15 minutes"
+          description: "Prometheus can't scrape it. The service may be down, or only its exporter."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: memory-low
+        title: Memory nearly full
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [5]
+        for: 15m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.host }} has {{ printf \"%.1f\" $values.A.Value }}% memory available"
+          description: "Under 5% MemAvailable for 15 minutes; the OOM killer is next. See the Host Detail dashboard for the container using it."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: cpu-hot
+        title: CPU running hot
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                max by (host) (node_hwmon_temp_celsius{chip="platform_coretemp_0"})
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [90]
+        for: 15m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.host }} CPU at {{ $values.A }}C for 15 minutes"
+          description: "Sustained, not a boost spike. Check fans and dust."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: systemd-unit-failed
+        title: Systemd unit failed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                node_systemd_unit_state{state="failed"} == 1
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        for: 15m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.name }} failed on {{ $labels.host }}"
+          description: "systemctl status {{ $labels.name }}; journalctl -u {{ $labels.name }}"
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      # Replaces unattended-upgrades' own error mail (alerting is Grafana only). Reads the log
+      # Alloy ships from every VM; hypervisors only ship syslog, but a failed run there leaves
+      # apt-daily-upgrade.service failed, which "Systemd unit failed" catches.
+      - uid: unattended-upgrades-error
+        title: Unattended upgrade failed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_loki_uid }}
+            model:
+              refId: A
+              queryType: instant
+              expr: >-
+                sum by (host) (count_over_time({filename="/var/log/unattended-upgrades/unattended-upgrades.log"} |= " ERROR " [24h]))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        for: 0m
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "Unattended upgrade logged {{ $values.A.Value }} error(s) on {{ $labels.host }} in the last 24h"
+          description: "Logs dashboard, host {{ $labels.host }}, search ERROR; or /var/log/unattended-upgrades/ on the VM."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          repeat_interval: 12h

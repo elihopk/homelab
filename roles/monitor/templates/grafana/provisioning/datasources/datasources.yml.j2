@@ -1,0 +1,30 @@
+# Prometheus and Loki on the compose network. The UIDs are the ones these datasources got
+# when they were made in the UI, so provisioning takes them over in place (matched by
+# name) and every dashboard and alert rule keeps working. They become read-only in the UI.
+apiVersion: 1
+
+datasources:
+  - name: prometheus
+    uid: {{ monitor_grafana_prometheus_uid }}
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      # Matches the global scrape_interval, so $__rate_interval is never shorter than
+      # 4 scrapes and rate() panels don't go blank when zoomed in.
+      timeInterval: 15s
+      httpMethod: POST
+      prometheusType: Prometheus
+      cacheLevel: Low
+      incrementalQuerying: true
+
+  - name: loki
+    uid: {{ monitor_grafana_loki_uid }}
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 1000

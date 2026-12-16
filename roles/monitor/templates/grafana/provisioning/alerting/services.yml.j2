@@ -1,0 +1,236 @@
+# Services: things that took the homelab down before, or would.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: services
+    folder: Homelab
+    interval: 1m
+    rules:
+      - uid: postgres-down
+        title: Postgres down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                pg_up
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+        for: 5m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "Postgres on {{ $labels.host }} is not answering the exporter"
+          description: "Most apps and CrowdSec (so Traefik, see below) depend on it."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: postgres-connections
+        title: Postgres connections nearly exhausted
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                100 * sum by (host) (pg_stat_activity_count)
+                  / on (host) max by (host) (pg_settings_max_connections)
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [80]
+        for: 10m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "Postgres on {{ $labels.host }} is at {{ printf \"%.0f\" $values.A.Value }}% of max_connections"
+          description: "At 100% new connections fail (Dec 15: CrowdSec held 53 and every site returned 429). Database dashboard shows who holds them."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: traefik-mostly-blocked
+        title: Most requests blocked with 429
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                sum(rate(traefik_service_requests_total{code="429"}[5m]))
+                  / (sum(rate(traefik_service_requests_total[5m])) > 0.05)
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0.5]
+        for: 10m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ humanizePercentage $values.A.Value }} of requests through Traefik get 429"
+          description: "The CrowdSec bouncer fails closed: if it can't reach LAPI (Postgres, TLS, bouncer key) every request gets 429. cscli decisions list on proxy."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: traefik-5xx
+        title: Service returning server errors
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                sum by (service) (rate(traefik_service_requests_total{code=~"5.."}[5m]))
+                  / (sum by (service) (rate(traefik_service_requests_total[5m])) > 0.02)
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0.2]
+        for: 15m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.service }}: {{ humanizePercentage $values.A.Value }} of requests are 5xx"
+          description: "Usually the backend is down or its TLS cert broke (502/504). Check its logs in the Logs dashboard."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: container-restarting
+        title: Container restarting repeatedly
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                changes(container_start_time_seconds{name!=""}[1h])
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [3]
+        for: 0s
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.name }} on {{ $labels.host }} restarted {{ $values.A }} times in an hour"
+          description: "docker logs {{ $labels.name }}"
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h

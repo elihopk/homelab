@@ -251,7 +251,36 @@ services:
       - ./certs:/certs:ro
       - ./sabnzbd/config:/config
       - ./data/usenet:/data/usenet
-  # HTTPS front for Bazarr and Seerr, which can't serve TLS themselves.
+  # Clears stuck queue items in Sonarr/Radarr (e.g. "waiting to import" with no eligible
+  # files): after a few strikes it removes the item, blocklists the release and the *arr
+  # searches again. Configured in its web UI (stored in ./cleanuparr); talks to the apps over
+  # the compose network (http://sonarr:8989, http://radarr:7878, http://sabnzbd:8080,
+  # https://qbittorrent:8080).
+  cleanuparr:
+    image: ghcr.io/cleanuparr/cleanuparr:2
+    container_name: cleanuparr
+    environment:
+      - PUID=1000
+      - PGID=994
+      - UMASK=022
+      - TZ=America/New_York
+      - PORT=11011
+      # Trust the host's CA bundle (public CAs + homelab CA), e.g. for qBittorrent's HTTPS UI.
+      - SSL_CERT_FILE=/host-certs/ca-certificates.crt
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11011/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    # No host port: tls-sidecar serves it over HTTPS on 11011.
+    expose:
+      - "11011"
+    volumes:
+      - /etc/ssl/certs:/host-certs:ro
+      - ./cleanuparr:/config
+    restart: unless-stopped
+  # HTTPS front for Bazarr, Seerr and Cleanuparr, which can't serve TLS themselves.
   tls-sidecar:
     image: nginx:1-alpine
     container_name: tls-sidecar
@@ -259,9 +288,11 @@ services:
     depends_on:
       - "bazarr"
       - "seerr"
+      - "cleanuparr"
     ports:
       - 6767:6767
       - 5055:5055
+      - 11011:11011
     volumes:
       - ./tls-sidecar/nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ./certs:/certs:ro

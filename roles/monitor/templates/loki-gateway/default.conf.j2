@@ -1,8 +1,15 @@
 # Loki push gateway: the only LAN entry point to Loki.
 # HTTPS with a cert from the local CA (roles/pki), basic auth, push endpoint only.
 # Grafana and the local Alloy reach Loki directly on the compose network.
+# Every Alloy push used to be logged (~4k lines/hour, all 204). Log only failures (401s, 5xx).
+map $status $loki_gateway_loggable {
+    ~^2     0;
+    default 1;
+}
+
 server {
     listen 3100 ssl;
+    access_log /var/log/nginx/access.log combined if=$loki_gateway_loggable;
     http2 on;
     server_name {{ ansible_host }} monitor.hopk.net;
 

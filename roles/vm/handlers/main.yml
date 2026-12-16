@@ -1,0 +1,14 @@
+# Order matters: handlers run in the order listed here, so the reload comes first and
+# the flush restart picks up the new timeout. systemd-journald itself is never
+# restarted; its new WatchdogSec is loaded by the daemon-reload (next boot at the latest).
+- name: Reload systemd for journald drop-ins
+  ansible.builtin.systemd:
+    daemon_reload: true
+  become: true
+
+# Oneshot "journalctl --flush": safe to re-run, and clears a failed state left by boot.
+- name: Restart systemd-journal-flush
+  ansible.builtin.systemd_service:
+    name: systemd-journal-flush
+    state: restarted
+  become: true

@@ -1,0 +1,14 @@
+# Managed by Ansible (roles/monitor). Recurring windows when notifications are held back.
+# Alerts still evaluate and show in Grafana; anything still firing when the window ends
+# notifies as usual. Ad-hoc maintenance uses silences instead (maintenance-silence-*.yml).
+apiVersion: 1
+muteTimes:
+  - orgId: 1
+    # unattended-upgrades reboots VMs at {{ unattended_upgrades_reboot_time | default('12:00') }}
+    # VM time, and the VMs run on UTC.
+    name: VM reboot window
+    time_intervals:
+      - times:
+          - start_time: "{{ unattended_upgrades_reboot_time | default('12:00') }}"
+            end_time: "{{ '%02d' | format((unattended_upgrades_reboot_time | default('12:00')).split(':')[0] | int) }}:30"
+        location: UTC

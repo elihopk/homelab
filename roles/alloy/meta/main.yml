@@ -1,0 +1,9 @@
+galaxy_info:
+  author: Eli Hopkins
+  description: Grafana Alloy as a systemd service, shipping the journal and /var/log to Loki
+  license: ""
+  min_ansible_version: ""
+  platforms: []
+  galaxy_tags: [logging]
+
+dependencies: []

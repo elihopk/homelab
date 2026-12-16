@@ -52,11 +52,14 @@ scrape_configs:
   - job_name: 'authelia'
     static_configs:
       - targets: ['{{ hostvars["proxy"]["ansible_host"] }}:9959']
+  # Every per-host job gets a `host` label (the inventory name) so dashboards and alerts
+  # can say "media1" instead of 10.0.1.21:9100.
   - job_name: 'smartctl'
     static_configs:
-      - targets:
 {% for host in groups['proxmox_servers'] %}
-        - '{{ hostvars[host]["ansible_host"] }}:9633'
+      - targets: ['{{ hostvars[host]["ansible_host"] }}:9633']
+        labels:
+          host: '{{ host }}'
 {% endfor %}
   - job_name: 'proxmox-nodes'
     static_configs:
@@ -98,15 +101,17 @@ scrape_configs:
     label_name_length_limit: 100
     label_value_length_limit: 512
     static_configs:
-      - targets:
 {% for host in groups['all'] | difference(groups['opnsense'] | default([])) %}
-        - '{{ hostvars[host]["ansible_host"] }}:9100'
+      - targets: ['{{ hostvars[host]["ansible_host"] }}:9100']
+        labels:
+          host: '{{ host }}'
 {% endfor %}
   - job_name: 'postgres'
     static_configs:
-      - targets:
 {% for host in groups['db_servers'] %}
-        - '{{ hostvars[host]["ansible_host"] }}:9187'
+      - targets: ['{{ hostvars[host]["ansible_host"] }}:9187']
+        labels:
+          host: '{{ host }}'
 {% endfor %}
   - job_name: 'cadvisor'
     sample_limit: 100000
@@ -114,10 +119,77 @@ scrape_configs:
     label_name_length_limit: 200
     label_value_length_limit: 512
     static_configs:
-      - targets:
 {% for host in groups['docker'] %}
-        - '{{ hostvars[host]["ansible_host"] }}:8085'
+      - targets: ['{{ hostvars[host]["ansible_host"] }}:8085']
+        labels:
+          host: '{{ host }}'
 {% endfor %}
+    metric_relabel_configs:
+      # Keep Docker containers, the host total ("/") and machine-level series (no id);
+      # drop the per-systemd-unit series cAdvisor also exports (unused, and most of its series).
+      - source_labels: [id]
+        regex: '|/|/system\.slice/docker-.+'
+        action: keep
+  # Blackbox: each target is probed by the blackbox container; `instance` stays the URL.
+  - job_name: 'blackbox-public'
+    # Every probe is a real request through Traefik and Authelia (most answer 401), so keep
+    # them sparse: 15s probes were ~5k requests/hour of 'auth failures' on the Proxy dashboard.
+    scrape_interval: 60s
+    metrics_path: /probe
+    params:
+      module: [http_public]
+    # `site` ties a public name to its backend (Overview tiles = worst of the two).
+    static_configs:
+{% for name in monitor_blackbox_public %}
+      - targets: ['https://{{ name }}.hopk.net/']
+        labels:
+          site: '{{ name }}'
+{% endfor %}
+    relabel_configs: &blackbox_relabel
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - source_labels: [module]
+        regex: '(.+)'
+        target_label: __param_module
+      - target_label: __address__
+        replacement: blackbox:9115
+  - job_name: 'blackbox-backend'
+    metrics_path: /probe
+    params:
+      module: [http_backend]
+    static_configs:
+{% for b in monitor_blackbox_backends %}
+      - targets: ['https://{{ hostvars[b.host].ansible_host }}:{{ b.port }}/']
+        labels:
+          name: '{{ b.name }}'
+          site: '{{ b.site | default(b.name) }}'
+          host: '{{ b.host }}'
+{% if b.module is defined %}
+          module: '{{ b.module }}'
+{% endif %}
+{% endfor %}
+    relabel_configs: *blackbox_relabel
+  - job_name: 'exportarr'
+    # Sonarr/Radarr per-quality counts run past the global 1500-sample limit.
+    sample_limit: 20000
+    # Health-issue messages land in labels and run past the global 200-char limit
+    # (one long Bazarr message failed the whole scrape).
+    label_value_length_limit: 2048
+    scrape_interval: 60s
+    scrape_timeout: 50s
+    static_configs:
+{% for e in monitor_exportarr_apps %}
+      - targets: ['exportarr-{{ e.app }}:9707']
+        labels:
+          app: '{{ e.app }}'
+{% endfor %}
+    metric_relabel_configs:
+      # One series per distinct subtitle score (unbounded); not used.
+      - source_labels: [__name__]
+        regex: 'bazarr_.*_score_total'
+        action: drop
   - job_name: 'searxng'
     # Per-engine response time and reliability (general.open_metrics).
     # Granian serves HTTPS with the local-CA cert, so the basic-auth password isn't sent in clear.

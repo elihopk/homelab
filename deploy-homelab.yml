@@ -8,6 +8,9 @@
 # re-apply those settings to existing VMs (their host keys will change on next boot).
 
 # May be worth migrating the proxmox stuff to Terraform cause this is super janky
+- name: Silence Grafana Alerts During the Run
+  ansible.builtin.import_playbook: maintenance-silence-start.yml
+
 - name: Set Up Local CA and Proxmox API Certificates
   hosts: proxmox_servers
   become: true
@@ -472,7 +475,7 @@
     # Second disk (scsi1) for VMs that set proxmox_data_disk_size (GiB): media1's library and
     # downloads share it so imports are hardlinks/renames, not copies. Sparse, so it only uses
     # what's written. Excluded from vzdump; the data is re-downloadable. create: regular only
-    # updates options if scsi1 already exists (it never resizes or replaces it).
+    # updates options (like the write cap) if scsi1 already exists (it never resizes or replaces it).
     - name: Add Data Disks
       community.proxmox.proxmox_disk:
         api_host: "{{ ansible_host }}"
@@ -487,6 +490,9 @@
         iothread: true
         discard: "on"
         backup: false
+        # Write cap (MB/s), applied live: unthrottled downloads saturated virt2's HDD pool
+        # and starved db1 and the other VMs on it.
+        mbps_wr: "{{ hostvars[item].proxmox_data_disk_mbps_wr | default(omit) }}"
         create: regular
         timeout: 900
         state: present
@@ -574,3 +580,6 @@
 
 - name: Configure Services
   ansible.builtin.import_playbook: services.yml
+
+- name: Lift the Grafana Silence
+  ansible.builtin.import_playbook: maintenance-silence-end.yml

@@ -11,6 +11,10 @@
   vars:
     smartctl_exporter_system_user: "root"
     smartctl_exporter_system_group: "root"
+    # virt1 has a thermal zone the kernel can't read: the collector logged an ERROR on
+    # every scrape (~1.8k lines/day). CPU temperature comes from hwmon (coretemp) instead.
+    node_exporter_disabled_collectors:
+      - thermal_zone
 
   roles:
     - apt_noninteractive
@@ -92,8 +96,17 @@
   roles:
     - monitor
 
-- name: Install rsyslog on Non-Docker Hosts
-  hosts: all:!docker:!opnsense
+# VMs without Docker ship logs with Alloy as a systemd service (Docker hosts run it as a
+# container from roles/docker).
+- name: Ship Logs from Non-Docker VMs
+  hosts: vms:!docker
+  tags: [alloy, logs]
+  roles:
+    - alloy
+
+# Proxmox hosts forward syslog to Alloy on monitor (:1514).
+- name: Install rsyslog on Hypervisors
+  hosts: proxmox_servers
   tags: rsyslog
   become: true
   tasks:

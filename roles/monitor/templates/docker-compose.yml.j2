@@ -67,10 +67,53 @@ services:
       - --exporter.disable-openvpn
       - --exporter.disable-ipsec
       - --exporter.disable-carp
+  # HTTPS probes of every public hostname and every backend (blackbox/blackbox.yml).
+  blackbox:
+    image: prom/blackbox-exporter:v0
+    container_name: blackbox
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/blackbox/blackbox.yml
+      # Per-probe logs (every redirect, ~3k lines/hour into Loki) have their own level flag;
+      # failed probes still log at warn/error.
+      - --log.level=warn
+      - --log.prober=warn
+    volumes:
+      - ./monitor/blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+      - /usr/local/share/ca-certificates/homelab-ca.crt:/etc/blackbox/homelab-ca.crt:ro
+{% for e in monitor_exportarr_apps %}
+  # *arr metrics (queue, missing, health issues) for {{ e.app }}. No host port: Prometheus
+  # scrapes it on the compose network. SSL_CERT_FILE makes it trust the local CA.
+  exportarr-{{ e.app }}:
+    image: ghcr.io/onedr0p/exportarr:v2
+    container_name: exportarr-{{ e.app }}
+    restart: unless-stopped
+    command: ["{{ e.app }}"]
+    environment:
+      PORT: "9707"
+      URL: "https://{{ hostvars['media1'].ansible_host }}:{{ e.port }}"
+      API_KEY: "{{ lookup('ansible.builtin.vars', e.api_key_var) }}"
+      SSL_CERT_FILE: /etc/ssl/certs/homelab-ca.crt
+      # info logs every API request (~7k lines/hour for Sonarr alone).
+      LOG_LEVEL: warn
+{% if e.app in ['sonarr', 'radarr'] %}
+      # Per-quality and per-episode counts (one extra API call per series each scrape).
+      ENABLE_ADDITIONAL_METRICS: "true"
+{% endif %}
+{% if e.app == 'prowlarr' %}
+      # Indexer query/grab counts otherwise start at 0 on every container restart and only
+      # cover activity since then; backfill loads Prowlarr's full history each start.
+      PROWLARR__BACKFILL: "true"
+{% endif %}
+    volumes:
+      - /usr/local/share/ca-certificates/homelab-ca.crt:/etc/ssl/certs/homelab-ca.crt:ro
+{% endfor %}
   loki:
     image: grafana/loki:3
     container_name: loki
     restart: unless-stopped
+    # Loki writes everything under /loki (local-config.yaml), so it must own the volume.
+    user: 1000:994
     # Not published: other hosts push through loki-gateway (HTTPS + basic auth).
     environment:
       - PUID=1000
@@ -97,6 +140,8 @@ services:
     restart: unless-stopped
     volumes:
       - ./monitor/alloy/config.alloy:/etc/alloy/config.alloy
+      # Alloy's read positions. Without this every recreate re-sent all of /var/log.
+      - ./monitor/alloy/data:/var/lib/alloy/data
       - /var/log:/var/log
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
       - /etc/machine-id:/etc/machine-id:ro

@@ -1,0 +1,41 @@
+# Lifts the silence(s) maintenance-silence-start.yml created: every active Grafana silence
+# with createdBy "ansible". Self-contained (needs nothing from the start play), so it also
+# runs on its own: callback_plugins/maintenance_silence.py runs it when a playbook that
+# started a silence ends without reaching this play (a failed host, an aborted run, Ctrl-C).
+# Anything still firing then notifies on the next evaluation.
+
+- name: End Maintenance Silence
+  hosts: monitor
+  gather_facts: false
+  tags: always
+  tasks:
+    - name: List Grafana Silences
+      ansible.builtin.command:
+        argv: [docker, exec, grafana, curl, -fsSk,
+               -H, "X-Homelab-Local-User: {{ maintenance_silence_user | default('admin') }}",
+               "https://127.0.0.1:3000/api/alertmanager/grafana/api/v2/silences"]
+      register: maintenance_silences
+      changed_when: false
+      failed_when: false
+
+    - name: Remove the Ansible Silences
+      ansible.builtin.command:
+        argv: [docker, exec, grafana, curl, -fsSk, -X, DELETE,
+               -H, "X-Homelab-Local-User: {{ maintenance_silence_user | default('admin') }}",
+               "https://127.0.0.1:3000/api/alertmanager/grafana/api/v2/silence/{{ item.id }}"]
+      loop: >-
+        {{ (maintenance_silences.stdout | default('[]', true) | from_json)
+           | selectattr('createdBy', 'equalto', 'ansible')
+           | selectattr('status.state', 'equalto', 'active') | list }}
+      loop_control:
+        label: "{{ item.id }}"
+      changed_when: true
+      failed_when: false
+      when: maintenance_silences.rc == 0
+
+    # callback_plugins/maintenance_silence.py watches for this task.
+    - name: Maintenance Silence Lifted
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'Grafana silences lifted' if maintenance_silences.rc == 0 else
+             'Could not reach Grafana; the silence expires on its own after maintenance_silence_hours' }}

@@ -15,7 +15,9 @@
         - "/home/{{ ansible_user }}/monitor/prometheus/config"
         - "/home/{{ ansible_user }}/monitor/redis"
         - "/home/{{ ansible_user }}/monitor/alloy"
+        - "/home/{{ ansible_user }}/monitor/alloy/data"
         - "/home/{{ ansible_user }}/monitor/loki-gateway"
+        - "/home/{{ ansible_user }}/monitor/blackbox"
 
     - name: Create Grafana Directory Structure
       ansible.builtin.file:
@@ -56,6 +58,7 @@
         - "grafana/config/grafana.ini"
         - "loki/config/local-config.yaml"
         - "alloy/config.alloy"
+        - "blackbox/blackbox.yml"
       notify: Restart compose stack
 
     - name: Render Prometheus Config
@@ -69,16 +72,16 @@
         group: 994
       notify: Restart compose stack
 
-    # Datasources are managed in the Grafana UI; only alert rules are provisioned.
-    # Alert rules need the UID of the UI-managed Prometheus datasource
-    # (monitor_grafana_prometheus_uid); without it they are left out.
-    # searxng.yml also defines the email contact point the other rules use.
+    # Alert rules need the Prometheus datasource UID (monitor_grafana_prometheus_uid);
+    # without it they are left out. searxng.yml also defines the contact point the
+    # other rules use.
     - name: Render Grafana Alert Rules
       ansible.builtin.template:
         src: "grafana/provisioning/alerting/{{ item }}.j2"
         dest: "/home/{{ ansible_user }}/monitor/grafana/provisioning/alerting/{{ item }}"
         force: true
-        mode: "0644"
+        # searxng.yml can hold the Discord webhook URL.
+        mode: "0640"
         owner: 472
         group: 472
       loop: "{{ monitor_grafana_alert_files }}"
@@ -92,6 +95,45 @@
       loop: "{{ monitor_grafana_alert_files }}"
       when: monitor_grafana_prometheus_uid | length == 0
       notify: Restart compose stack
+
+    - name: Render Grafana Datasources and Dashboard Provider
+      ansible.builtin.template:
+        src: "grafana/provisioning/{{ item }}.j2"
+        dest: "/home/{{ ansible_user }}/monitor/grafana/provisioning/{{ item }}"
+        force: true
+        mode: "0644"
+        owner: 472
+        group: 472
+      loop:
+        - datasources/datasources.yml
+        - dashboards/homelab.yml
+      notify: Restart compose stack
+
+    # Grafana rereads this folder every minute, so dashboard changes need no restart.
+    # Files removed from the repo are removed here too (and from Grafana).
+    - name: Copy Grafana Dashboards
+      ansible.builtin.copy:
+        src: grafana/dashboards/
+        dest: "/home/{{ ansible_user }}/monitor/grafana/provisioning/dashboards/homelab/"
+        mode: "0644"
+        owner: 472
+        group: 472
+        directory_mode: "0755"
+
+    - name: Find Provisioned Dashboards
+      ansible.builtin.find:
+        paths: "/home/{{ ansible_user }}/monitor/grafana/provisioning/dashboards/homelab"
+        patterns: "*.json"
+      register: monitor_dashboards_on_host
+
+    - name: Remove Dashboards No Longer in the Repo
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ monitor_dashboards_on_host.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      when: (item.path | basename) not in (lookup('ansible.builtin.fileglob', role_path + '/files/grafana/dashboards/*.json', wantlist=True) | map('basename') | list)
 
     # ---------- Loki push gateway (nginx: HTTPS + basic auth) ----------
     - name: Create Loki Gateway TLS Directory

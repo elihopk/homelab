@@ -25,7 +25,7 @@ sequenceDiagram
   B->>H: borg create /backup + DB dumps (repokey-blake2, ssh :23)
   B->>H: prune (7 daily, 4 weekly, 6 monthly, 1 yearly)
   B->>V: remove .bak copies, empty /backup
-  Note over B: on failure: systemd OnFailure mails the owner
+  Note over B: on failure: unit stays failed, Grafana alerts
 ```
 
 - **Schedule**: `roles/backup/files/borgmatic.timer`, 4:00 AM America/New_York (`Persistent=true`, up to 10 minutes random delay, plus the service's 1 minute start delay). Keep reboots and deploys out of that window.
@@ -41,7 +41,7 @@ sequenceDiagram
 ## What the role sets up
 1. Build dependencies, then borgbackup and borgmatic with pipx (for root and for the backup user); `/root/.local/bin` is added to sudo's `secure_path`.
 2. `/etc/borgmatic/config.yaml` from `roles/backup/templates/config.yaml.j2`, the OPNsense API credentials (`opnsense-api.curlrc`), the SSH key pair, and the pinned `known_hosts`.
-3. borgmatic's sample systemd service and timer, vendored in `roles/backup/files/` (no `LoadCredentialEncrypted`, timer at 4 AM Eastern, `OnFailure=borgmatic-notify-failure.service` mails the owner), with a drop-in that keeps `ProtectSystem=full` but allows writes to `/backup` and adds the capabilities root needs there.
+3. borgmatic's sample systemd service and timer, vendored in `roles/backup/files/` (no `LoadCredentialEncrypted`, timer at 4 AM Eastern), with a drop-in that keeps `ProtectSystem=full` but allows writes to `/backup` and adds the capabilities root needs there.
 
 The `backup_keys` play in `services.yml` adds the public key to every VM and to the Storage Box (`ssh-copy-id`).
 
@@ -61,6 +61,6 @@ The router config is in each archive under `backup/opnsense/config.xml`; restore
 
 ## Maintenance
 - `systemctl status borgmatic.timer` and `journalctl -u borgmatic` on the backup VM.
-- A failed run emails right away: `borgmatic.service` has `OnFailure=borgmatic-notify-failure.service`, which mails the last 60 journal lines to `owner_email`. borgmatic's own `after: error` hooks are not used for this, because errors in `everything` hooks (all the pulls) never trigger them. Each successful run writes `borgmatic_last_success_timestamp_seconds` to `/var/lib/node_exporter/borgmatic.prom`; Grafana emails when it is more than 26 hours old, or missing entirely (`alerting/backup.yml`), so a timer that stops firing is caught too.
+- A failed run leaves `borgmatic.service` failed; Grafana's "Systemd unit failed" alert reports it (alerting is Grafana only, no mail from the VM). Each successful run writes `borgmatic_last_success_timestamp_seconds` to `/var/lib/node_exporter/borgmatic.prom`; Grafana emails when it is more than 26 hours old, or missing entirely (`alerting/backup.yml`), so a timer that stops firing is caught too.
 - Test a full restore periodically.
 - Back up the control node's `pki/` directory and vault password separately; they are not in borg.

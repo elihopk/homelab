@@ -16,7 +16,8 @@
       customRequestHeaders = { Connection = "Upgrade", Upgrade = "websocket" }
     [http.middlewares.crowdsec.plugin.bouncer]
       enabled = true
-      logLevel = "debug"
+      # debug logged a line per request (~21k/hour into Loki); INFO still logs bans and LAPI errors.
+      logLevel = "INFO"
       crowdSecMode = "live"
       crowdsecLapiHost = "crowdsec:8080"
       crowdsecLapiScheme = "https"
@@ -56,6 +57,19 @@
       service = "bazarr"
       middlewares = ["chain-authelia"]
       [http.routers.bazarr-https.tls]
+
+    # Cleanuparr
+    [http.routers.cleanuparr]
+      rule = "Host(`cleanuparr.hopk.net`)"
+      entryPoints = ["http"]
+      middlewares = ["https-redirect"]
+      service = "cleanuparr"
+    [http.routers.cleanuparr-https]
+      rule = "Host(`cleanuparr.hopk.net`)"
+      entryPoints = ["https"]
+      service = "cleanuparr"
+      middlewares = ["chain-authelia"]
+      [http.routers.cleanuparr-https.tls]
 
     # Radarr
     [http.routers.radarr]
@@ -287,6 +301,10 @@
     [http.services.bazarr.loadBalancer]
       [[http.services.bazarr.loadBalancer.servers]]
         url = "https://{{ hostvars['media1'].ansible_host }}:6767"
+
+    [http.services.cleanuparr.loadBalancer]
+      [[http.services.cleanuparr.loadBalancer.servers]]
+        url = "https://{{ hostvars['media1'].ansible_host }}:11011"
 
     [http.services.radarr.loadBalancer]
       [[http.services.radarr.loadBalancer.servers]]

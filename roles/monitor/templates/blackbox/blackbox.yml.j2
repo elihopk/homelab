@@ -1,0 +1,40 @@
+# Blackbox exporter probes (Prometheus jobs blackbox-public / blackbox-backend).
+# A probe only checks that something answers with an expected status; it never logs in.
+modules:
+  # https://<app>.hopk.net through DNS, the WAN NAT and Traefik, as a visitor sees it.
+  # Authelia-protected apps answer 302 to the login page, which counts as up.
+  http_public:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      follow_redirects: false
+      fail_if_not_ssl: true
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200, 204, 301, 302, 303, 307, 308, 401, 403]
+
+  # The app itself, straight to its HTTPS port (what Traefik forwards to). Certs are
+  # from the local CA (roles/pki).
+  http_backend:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      follow_redirects: false
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200, 204, 301, 302, 303, 307, 308, 400, 401, 403, 404]
+      tls_config:
+        ca_file: /etc/blackbox/homelab-ca.crt
+
+  # Plex's cert is for plex.hopk.net (same as Traefik's serversTransport).
+  http_backend_plex:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      follow_redirects: false
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200, 204, 301, 302, 401, 403, 404]
+      tls_config:
+        ca_file: /etc/blackbox/homelab-ca.crt
+        server_name: plex.hopk.net

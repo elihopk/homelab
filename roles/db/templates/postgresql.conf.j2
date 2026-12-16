@@ -208,7 +208,10 @@ dynamic_shared_memory_type = posix      # the default is usually the first optio
 #fsync = on                             # flush data to disk for crash safety
                                         # (turning this off can cause
                                         # unrecoverable data corruption)
-#synchronous_commit = on                # synchronization level;
+# off (Dec 2026): db1's disk sits on virt2's HDD pool next to media1's downloads, and waiting
+# for an fsync per commit made every app slow (CrowdSec statements timed out). A crash can lose
+# the last ~0.6 s of commits (wal_writer_delay x3) but never corrupts the database.
+synchronous_commit = off                # synchronization level;
                                         # off, local, remote_write, remote_apply, or on
 #wal_sync_method = fsync                # the default is the first option
                                         # supported by the operating system:

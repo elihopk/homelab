@@ -123,8 +123,8 @@
         group: root
 
     # Vendored copies of borgmatic's sample units (roles/backup/files), so they only
-    # change with this repo. The timer runs at 4 AM Eastern; borgmatic.service has
-    # OnFailure=borgmatic-notify-failure.service, which mails the owner.
+    # change with this repo. The timer runs at 4 AM Eastern. Failures surface through
+    # Grafana (failed unit + backup-age alerts); no mail from the VM.
     - name: Install borgmatic Units
       ansible.builtin.copy:
         src: "{{ item }}"
@@ -136,13 +136,11 @@
         - borgmatic.service
         - borgmatic.timer
 
-    - name: Install borgmatic Failure Mail Unit
-      ansible.builtin.template:
-        src: borgmatic-notify-failure.service.j2
-        dest: /etc/systemd/system/borgmatic-notify-failure.service
-        mode: "0644"
-        owner: root
-        group: root
+    # Was the OnFailure= mailer; alerting is Grafana only now (Dec 2026).
+    - name: Remove borgmatic Failure Mail Unit
+      ansible.builtin.file:
+        path: /etc/systemd/system/borgmatic-notify-failure.service
+        state: absent
 
     - name: Create drop-in directory for borgmatic.service
       ansible.builtin.file:

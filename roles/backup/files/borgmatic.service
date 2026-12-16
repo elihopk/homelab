@@ -1,7 +1,7 @@
 # Vendored from borgmatic's sample/systemd/borgmatic.service (main, Dec 2026) so it only
 # changes when this repo does. Local changes: dropped LoadCredentialEncrypted=borgmatic.pw
 # (this setup uses no systemd credential; that line only logged a warning).
-# Added OnFailure= so any failed run (hook error, start failure, ...) emails the owner.
+# A failed run leaves the unit failed, which Grafana's "Systemd unit failed" alert reports.
 # /backup write access and extra capabilities are in the drop-in (roles/backup/tasks).
 [Unit]
 Description=borgmatic backup
@@ -11,8 +11,6 @@ After=network-online.target
 # want to allow borgmatic to run anytime.
 ConditionACPower=true
 Documentation=https://torsion.org/borgmatic/
-# Email the owner on any failure (borgmatic's own error hooks skip errors in everything hooks).
-OnFailure=borgmatic-notify-failure.service
 
 [Service]
 Type=oneshot

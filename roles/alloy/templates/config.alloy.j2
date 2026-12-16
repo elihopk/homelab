@@ -1,0 +1,54 @@
+// Ships this host's journal and /var/log/**/*.log to Loki on monitor.
+// Same labels as the Docker hosts: host = inventory name, service_name = journal | system.
+
+loki.relabel "journal" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+  rule {
+    source_labels = ["__journal_priority_keyword"]
+    target_label  = "level"
+  }
+}
+
+loki.source.journal "journal" {
+  max_age       = "12h"
+  relabel_rules = loki.relabel.journal.rules
+  labels        = {
+    host         = "{{ inventory_hostname }}",
+    service_name = "journal",
+  }
+  forward_to    = [loki.write.monitor.receiver]
+}
+
+local.file_match "system_logs" {
+  path_targets = [{
+    __path__     = "/var/log/**/*.log",
+    host         = "{{ inventory_hostname }}",
+    service_name = "system",
+  }]
+}
+
+loki.source.file "system" {
+  targets    = local.file_match.system_logs.targets
+  forward_to = [loki.write.monitor.receiver]
+}
+
+loki.write "monitor" {
+  endpoint {
+    // Loki gateway on the monitor VM: HTTPS (local CA) + basic auth
+    url = "https://{{ hostvars['monitor'].ansible_host }}:3100/loki/api/v1/push"
+
+    basic_auth {
+      username = "alloy"
+      password = "{{ loki_push_password }}"
+    }
+
+    tls_config {
+      ca_file = "/usr/local/share/ca-certificates/homelab-ca.crt"
+    }
+  }
+}

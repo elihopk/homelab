@@ -53,6 +53,11 @@ general:
   adaptive_searching: true
   adaptive_searching_delay: 3w
   adaptive_searching_delta: 1w
+  # Host-header allowlist (DNS-rebinding guard). Traefik and the tls-sidecar pass the public
+  # name; exportarr and the blackbox backend probe come in by IP.
+  allowed_hosts:
+  - bazarr.hopk.net
+  - {{ ansible_host }}
   anti_captcha_provider: null
   auto_update: true
   base_url: ''

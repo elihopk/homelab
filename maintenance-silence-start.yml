@@ -1,0 +1,45 @@
+# Mutes Grafana notifications for the length of a playbook run, so restarts and reboots
+# during a deploy don't email. Imported first by deploy-homelab.yml, homelab-services.yml
+# and update-services.yml; maintenance-silence-end.yml lifts it at the end. If a run dies
+# halfway, the silence still expires on its own after maintenance_silence_hours.
+# No token needed: curl runs inside the grafana container and authenticates with the
+# auth.proxy header, which Grafana only accepts from 127.0.0.1 (see grafana.ini). Alerts keep
+# evaluating, and anything still broken when the silence ends notifies as usual.
+
+- name: Start Maintenance Silence
+  hosts: monitor
+  gather_facts: false
+  tags: always
+  tasks:
+    - name: Silence Grafana Alerts for This Run
+      ansible.builtin.command:
+        # -k: loopback inside the container; Grafana's cert is issued for its host name.
+        argv: [docker, exec, -i, grafana, curl, -fsSk, -X, POST,
+               -H, "X-Homelab-Local-User: {{ maintenance_silence_user | default('admin') }}",
+               -H, "Content-Type: application/json", --data-binary, "@-",
+               "https://127.0.0.1:3000/api/alertmanager/grafana/api/v2/silences"]
+        stdin: "{{ maintenance_silence_body | to_json }}"
+      vars:
+        maintenance_silence_body:
+          matchers:
+            - name: alertname
+              value: ".+"
+              isRegex: true
+              isEqual: true
+          startsAt: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime(utc=true) }}"
+          endsAt: >-
+            {{ '%Y-%m-%dT%H:%M:%SZ' | strftime(now(utc=true).timestamp()
+               + (maintenance_silence_hours | default(2) | int) * 3600, utc=true) }}
+          createdBy: ansible
+          comment: "{{ lookup('ansible.builtin.env', 'USER') }} running a playbook"
+      register: maintenance_silence
+      changed_when: maintenance_silence.rc == 0
+      # A monitoring hiccup must never stop a deploy (e.g. first deploy, Grafana not up yet).
+      failed_when: false
+
+    - name: Note the Silence
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'Grafana alerts silenced (id ' ~ (maintenance_silence.stdout | from_json).silenceID ~ ')'
+             if maintenance_silence.rc | default(1) == 0 else
+             'Grafana alerts NOT silenced: ' ~ (maintenance_silence.stderr | default('task skipped')) }}

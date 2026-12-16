@@ -1,0 +1,68 @@
+# Log shipping for VMs without Docker (db1, backup). Docker hosts run Alloy as a container
+# from roles/docker instead. Pushes to the same Loki gateway on monitor (HTTPS + basic auth).
+- name: Become Block
+  become: true
+  block:
+    - name: Ensure /etc/apt/keyrings exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+        owner: root
+        group: root
+
+    - name: Download Grafana APT Key
+      ansible.builtin.get_url:
+        url: https://apt.grafana.com/gpg.key
+        dest: /etc/apt/keyrings/grafana.asc
+        mode: "0644"
+        owner: root
+        group: root
+
+    - name: Add Grafana APT Repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/grafana.list
+        content: |
+          deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main
+        mode: "0644"
+        owner: root
+        group: root
+      register: alloy_repo
+
+    - name: Install Alloy
+      ansible.builtin.apt:
+        name: alloy
+        state: present
+        update_cache: "{{ alloy_repo is changed }}"
+
+    # adm reads /var/log (Postgres logs to /var/log/postgresql), systemd-journal the journal.
+    - name: Let Alloy Read Logs
+      ansible.builtin.user:
+        name: alloy
+        groups: [adm, systemd-journal]
+        append: true
+      notify: Restart alloy
+
+    - name: Render Alloy Config
+      ansible.builtin.template:
+        src: config.alloy.j2
+        dest: /etc/alloy/config.alloy
+        # Holds the Loki push password.
+        mode: "0640"
+        owner: root
+        group: alloy
+      notify: Restart alloy
+
+    # rsyslog was only here to forward syslog to monitor, and those messages never arrived
+    # (no db1/backup logs in Loki). Alloy reads the journal directly instead.
+    - name: Remove rsyslog
+      ansible.builtin.apt:
+        name: rsyslog
+        state: absent
+        purge: true
+
+    - name: Start Alloy
+      ansible.builtin.systemd_service:
+        name: alloy
+        state: started
+        enabled: true

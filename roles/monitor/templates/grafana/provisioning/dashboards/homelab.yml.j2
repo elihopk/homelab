@@ -1,0 +1,16 @@
+# Dashboards as code: the JSON files in roles/monitor/files/grafana/dashboards/.
+# Edit them in the UI to try things out, then export (Share > Export > JSON, without
+# "Export for sharing externally") into that folder; UI saves are allowed but the next
+# deploy puts the file back.
+apiVersion: 1
+
+providers:
+  - name: homelab
+    orgId: 1
+    folder: Homelab
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/provisioning/dashboards/homelab

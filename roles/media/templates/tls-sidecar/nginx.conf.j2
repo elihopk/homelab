@@ -1,4 +1,4 @@
-# TLS front for apps that can't serve HTTPS themselves (Bazarr, Seerr).
+# TLS front for apps that can't serve HTTPS themselves (Bazarr, Seerr, Cleanuparr).
 # Traefik connects here over HTTPS and verifies the local-CA cert; nginx forwards to the app
 # over the compose network, so plain HTTP never leaves this host.
 # Traefik's X-Forwarded-* headers are passed through unchanged.
@@ -25,7 +25,7 @@ server_tokens       off;
 # (new IP, e.g. after Watchtower) doesn't leave nginx pointing at the old address.
 resolver 127.0.0.11 valid=10s ipv6=off;
 
-{% for name, port in {'bazarr': 6767, 'seerr': 5055}.items() %}
+{% for name, port in {'bazarr': 6767, 'seerr': 5055, 'cleanuparr': 11011}.items() %}
 server {
     listen {{ port }} ssl;
     set $upstream http://{{ name }}:{{ port }};

@@ -42,7 +42,7 @@ groups:
         for: 0s
         # The query always returns a value (999 when the metric is missing).
         noDataState: Alerting
-        execErrState: Error
+        execErrState: KeepLast
         labels:
           service: backup
         annotations:

@@ -3,8 +3,9 @@
 # started, so it only drops when new errors happen. The rule checks hourly whether
 # it dropped in the last hour; "for: 2h" means it fires on the 3rd hourly check in
 # a row with fresh errors (i.e. errors more than twice in a row).
-# Routed straight to the contact point below, so your UI notification policies
-# are untouched.
+# Every provisioned rule routes straight to the contact point below (email, plus Discord
+# when grafana_discord_webhook_url is set in the vault), so UI notification policies are
+# not involved.
 apiVersion: 1
 
 contactPoints:
@@ -16,6 +17,13 @@ contactPoints:
         settings:
           addresses: "{{ owner_email }}"
           singleEmail: true
+{% if grafana_discord_webhook_url is defined and grafana_discord_webhook_url | length > 0 %}
+      - uid: homelab-discord
+        type: discord
+        settings:
+          url: "{{ grafana_discord_webhook_url }}"
+          use_discord_username: false
+{% endif %}
 
 groups:
   - orgId: 1
@@ -48,7 +56,7 @@ groups:
                     params: [0]
         for: 2h
         noDataState: OK
-        execErrState: Error
+        execErrState: KeepLast
         labels:
           service: searxng
         annotations:

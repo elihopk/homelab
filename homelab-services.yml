@@ -1,5 +1,11 @@
+- name: Silence Grafana Alerts During the Run
+  ansible.builtin.import_playbook: maintenance-silence-start.yml
+
 - name: SSH Pre-warm and Local CA
   ansible.builtin.import_playbook: prelude.yml
 
 - name: Configure Services
   ansible.builtin.import_playbook: services.yml
+
+- name: Lift the Grafana Silence
+  ansible.builtin.import_playbook: maintenance-silence-end.yml

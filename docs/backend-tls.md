@@ -11,7 +11,7 @@ nothing between the proxy and a service crosses the shared LAN in clear text.
 | qBittorrent web (VueTorrent) | media1:8080 | Native (`WebUI\HTTPS` in `qBittorrent.conf`), published by `gluetun` |
 | Tautulli | media1:8181 | Native (`enable_https`) |
 | Plex | media1:32400 | Native custom cert (`.pfx`), Traefik sends SNI `plex.hopk.net` |
-| Bazarr / Seerr | media1:6767 / 5055 | nginx `tls-sidecar` (apps can't serve TLS) |
+| Bazarr / Seerr / Cleanuparr | media1:6767 / 5055 / 11011 | nginx `tls-sidecar` (apps can't serve TLS) |
 | Reactive Resume | resume:3000 | nginx `tls-sidecar` (app can't serve TLS) |
 | Mealie | misc:9000 | nginx `tls-sidecar` (app can't serve TLS) |
 | Vaultwarden | vaultwarden:8000 | Native (`ROCKET_TLS`) |

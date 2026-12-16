@@ -680,17 +680,23 @@ commands:
           - {{ ssh }} {{ at('media1') }} "sqlite3 {{ hostvars['media1'].config_dest }}/sabnzbd/config/admin/history1.db '.backup \"{{ hostvars['media1'].config_dest }}/sabnzbd/config/admin/history1.bak.db\"'"
           - {{ ssh }} {{ at('budget') }} "sudo sqlite3 {{ hostvars['budget'].config_dest }}/server-files/account.sqlite '.backup \"{{ hostvars['budget'].config_dest }}/server-files/account.bak.sqlite\"'"
           - {{ ssh }} {{ at('budget') }} "sudo sqlite3 {{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.sqlite '.backup \"{{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.bak.sqlite\"'"
-          - {{ rsync }} --exclude data --exclude downloads --exclude library --exclude plex/transcode --exclude "plex/config/Library/Application Support/Plex Media Server/Cache" {{ at('media1') }}:{{ hostvars['media1'].config_dest }} /backup/
-          - {{ rsync }} --exclude redis {{ at('proxy') }}:{{ hostvars['proxy'].config_dest }} /backup/
-          - {{ rsync }} {{ at('vaultwarden') }}:{{ hostvars['vaultwarden'].config_dest }} /backup/
-          - {{ rsync }} {{ at('budget') }}:{{ hostvars['budget'].config_dest }} /backup/
+          # rsync exit 24 (files vanished mid-transfer) is normal for live app dirs and is
+          # tolerated on every rsync pull in this hook; any other non-zero code still fails the hook.
+          - {{ rsync }} --exclude data --exclude downloads --exclude library --exclude plex/transcode --exclude "plex/config/Library/Application Support/Plex Media Server/Cache" {{ at('media1') }}:{{ hostvars['media1'].config_dest }} /backup/ || [ $? -eq 24 ]
+          # The clean .bak copies are in /backup now; remove them from the VM here, not in the
+          # after hook, so a VM outage after the archive is made can't fail a good backup.
+          - {{ ssh }} {{ at('media1') }} "rm -f '{{ hostvars['media1'].config_dest }}/tautulli/config/tautulli.bak.db' '{{ hostvars['media1'].config_dest }}/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.blobs.bak.db' '{{ hostvars['media1'].config_dest }}/plex/config/Library/Application Support/Plex Media Server/Plug-in Support/Databases/com.plexapp.plugins.library.bak.db' '{{ hostvars['media1'].config_dest }}/sabnzbd/config/admin/history1.bak.db'"
+          - {{ rsync }} --exclude redis --exclude alloy/data {{ at('proxy') }}:{{ hostvars['proxy'].config_dest }} /backup/ || [ $? -eq 24 ]
+          - {{ rsync }} {{ at('vaultwarden') }}:{{ hostvars['vaultwarden'].config_dest }} /backup/ || [ $? -eq 24 ]
+          - {{ rsync }} {{ at('budget') }}:{{ hostvars['budget'].config_dest }} /backup/ || [ $? -eq 24 ]
+          - {{ ssh }} {{ at('budget') }} "sudo rm -f '{{ hostvars['budget'].config_dest }}/server-files/account.bak.sqlite' '{{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.bak.sqlite'"
           # One command so oCIS is always started again, even if the stop or rsync fails
           # (an error in an everything hook skips the error hooks).
-          - {{ ssh }} {{ at('owncloud') }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml stop" && {{ rsync }} {{ at('owncloud') }}:{{ hostvars['owncloud'].config_dest }} /backup/; rc=$?; {{ ssh }} {{ at('owncloud') }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml start" || rc=1; exit $rc
-          - {{ rsync }} {{ at('resume') }}:{{ hostvars['resume'].config_dest }} /backup/
-          - {{ rsync }} --exclude cache {{ at('search') }}:{{ hostvars['search'].config_dest }} /backup/
-          - {{ rsync }} {{ at('misc') }}:{{ hostvars['misc'].config_dest }} /backup/
-          - {{ rsync }} {{ at('monitor') }}:{{ hostvars['monitor'].config_dest }} /backup/
+          - {{ ssh }} {{ at('owncloud') }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml stop" && { {{ rsync }} {{ at('owncloud') }}:{{ hostvars['owncloud'].config_dest }} /backup/ || [ $? -eq 24 ]; }; rc=$?; {{ ssh }} {{ at('owncloud') }} "docker compose -f /home/{{ hostvars['owncloud'].ansible_user }}/docker-compose.yml start" || rc=1; exit $rc
+          - {{ rsync }} {{ at('resume') }}:{{ hostvars['resume'].config_dest }} /backup/ || [ $? -eq 24 ]
+          - {{ rsync }} --exclude cache {{ at('search') }}:{{ hostvars['search'].config_dest }} /backup/ || [ $? -eq 24 ]
+          - {{ rsync }} {{ at('misc') }}:{{ hostvars['misc'].config_dest }} /backup/ || [ $? -eq 24 ]
+          - {{ rsync }} {{ at('monitor') }}:{{ hostvars['monitor'].config_dest }} /backup/ || [ $? -eq 24 ]
           # Swap in the clean .backup copies. Also drop the -wal/-shm files rsync copied from
           # the live database: next to the clean copy SQLite would replay that unrelated
           # journal on open and fail or corrupt it (this broke the Dec 2026 Plex restore).
@@ -702,17 +708,14 @@ commands:
           - mv -f /backup/actual/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.bak.sqlite /backup/actual/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.sqlite && rm -f "/backup/actual/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.sqlite-wal" "/backup/actual/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.sqlite-shm" "/backup/actual/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.sqlite-journal"
           - cp -R {{ config_dest }} /backup/
 
+    # Only clears the local staging area. The .bak copies on media1/budget are removed in
+    # the before hook right after their rsync, so a VM that goes down after the archive
+    # is made can't fail the unit.
     - after: everything
       when:
           - create
       run:
           - rm -rf /backup/*
-          - {{ ssh }} {{ at('media1') }} "rm {{ hostvars['media1'].config_dest }}/tautulli/config/tautulli.bak.db"
-          - {{ ssh }} {{ at('media1') }} "rm {{ hostvars['media1'].config_dest }}/plex/config/Library/Application\\ Support/Plex\\ Media\\ Server/Plug-in\\ Support/Databases/com.plexapp.plugins.library.blobs.bak.db"
-          - {{ ssh }} {{ at('media1') }} "rm {{ hostvars['media1'].config_dest }}/plex/config/Library/Application\\ Support/Plex\\ Media\\ Server/Plug-in\ Support/Databases/com.plexapp.plugins.library.bak.db"
-          - {{ ssh }} {{ at('media1') }} "rm {{ hostvars['media1'].config_dest }}/sabnzbd/config/admin/history1.bak.db"
-          - {{ ssh }} {{ at('budget') }} "sudo rm {{ hostvars['budget'].config_dest }}/server-files/account.bak.sqlite"
-          - {{ ssh }} {{ at('budget') }} "sudo rm {{ hostvars['budget'].config_dest }}/user-files/group-efefe3b6-25ca-44ea-ae8e-b166973d20b0.bak.sqlite"
 
     # Dead man's switch: record each successful create for node_exporter's textfile
     # collector. Grafana emails when it is older than 26h or missing (alerting/backup.yml),
@@ -726,9 +729,8 @@ commands:
       run:
           - 'printf ''# HELP borgmatic_last_success_timestamp_seconds Unix time of the last successful borgmatic create.\n# TYPE borgmatic_last_success_timestamp_seconds gauge\nborgmatic_last_success_timestamp_seconds %s\n'' "$(date +%s)" > /var/lib/node_exporter/borgmatic.prom.tmp && mv /var/lib/node_exporter/borgmatic.prom.tmp /var/lib/node_exporter/borgmatic.prom'
 
-    # Failure mail: borgmatic.service has OnFailure=borgmatic-notify-failure.service
-    # (roles/backup/templates), which covers every failure. An `after: error` hook would not:
-    # errors in `everything` hooks (all the pulls above) never trigger error hooks.
+    # Failures: the unit ends up failed and Grafana's "Systemd unit failed" alert reports it.
+    # No `after: error` hook: errors in `everything` hooks (all the pulls above) never trigger it.
 
     - after: everything
       when:

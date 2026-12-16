@@ -64,6 +64,28 @@ proxy_authelia_oidc_clients:
     userinfo_signed_response_alg: none
     token_endpoint_auth_method: client_secret_post
 
+  # Cleanuparr (roles/media). Its OIDC settings live in its web UI (Settings > Account), not
+  # in a file: issuer https://auth.hopk.net, this client ID and secret, Redirect URL
+  # https://cleanuparr.hopk.net. Password login stays on as the fallback (Exclusive Mode off).
+  # No Authelia guide for it yet: if sign-in fails with invalid_client, the app sends the
+  # secret the other way; switch to client_secret_basic.
+  - client_id: cleanuparr
+    client_name: Cleanuparr
+    client_secret: "{{ cleanuparr_oidc_client_secret_digest }}"
+    public: false
+    authorization_policy: two_factor
+    consent_mode: implicit
+    require_pkce: false
+    redirect_uris:
+      - https://cleanuparr.hopk.net/api/auth/oidc/callback
+      - https://cleanuparr.hopk.net/api/account/oidc/link/callback
+    scopes: [openid, email, profile]
+    response_types: [code]
+    grant_types: [authorization_code]
+    access_token_signed_response_alg: none
+    userinfo_signed_response_alg: none
+    token_endpoint_auth_method: client_secret_post
+
   # Actual Budget (roles/budget). Follows Authelia's guide: no PKCE.
   - client_id: actual-budget
     client_name: Actual Budget

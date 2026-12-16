@@ -1,0 +1,373 @@
+# Disks and filesystems: replaces the old UI rules (Disk Usage, Uncorrectable, Reallocated,
+# SSD/HDD Temp). Changes from those:
+# - SMART alerts on pending/uncorrectable sectors when they GROW, not above a fixed number.
+#   Reallocated sectors are left out: virt2's sda has slowly added them for years while hot
+#   and busy (Eli's call: not failing). The Hypervisors dashboard still graphs them.
+# - Free space is a percentage on every real filesystem (not just "/ under 1 GB"), plus a
+#   fill-rate prediction so a runaway download is caught before it's full.
+# - btrfs unallocated space: a fully allocated btrfs can fail writes with plenty "free".
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: storage
+    folder: Homelab
+    interval: 5m
+    rules:
+      - uid: filesystem-full
+        title: Filesystem almost full
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                100 * (1 - node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs", mountpoint!~"/boot.*"}
+                  / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs", mountpoint!~"/boot.*"})
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [90]
+        for: 30m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.mountpoint }} on {{ $labels.host }} is {{ printf \"%.0f\" $values.A.Value }}% full"
+          description: ""
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: filesystem-filling
+        title: Filesystem will fill within 24 hours
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                predict_linear(node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs", mountpoint!~"/boot.*"}[6h], 86400)
+                  < 0 and
+                node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs", mountpoint!~"/boot.*"}
+                  / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs", mountpoint!~"/boot.*"} < 0.2
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [0]
+        for: 1h
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.mountpoint }} on {{ $labels.host }} is on track to fill within a day"
+          description: "Based on the last 6 hours. Only checked once it's under 20% free."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: btrfs-unallocated
+        title: btrfs has no unallocated space
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                sum by (host, uuid) (node_btrfs_device_unused_bytes) / 1024^3
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [2]
+        for: 1h
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "btrfs on {{ $labels.host }} has {{ printf \"%.2f\" $values.A.Value }} GiB unallocated"
+          description: "All chunks are allocated, so new metadata can fail with ENOSPC even with free space. Fix: btrfs balance start -dusage=50 / (raise the number if it frees nothing)."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: btrfs-device-errors
+        title: btrfs device errors
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                increase(node_btrfs_device_errors_total[1h])
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        for: 0s
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "btrfs on {{ $labels.host }} logged {{ $labels.type }} errors on {{ $labels.device }}"
+          description: "btrfs device stats /; check SMART and dmesg."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: smart-failed
+        title: Disk SMART health check failed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                smartctl_device_smart_status
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+        for: 5m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.device }} on {{ $labels.host }} reports SMART failure"
+          description: "The drive says it is failing. smartctl -a /dev/{{ $labels.device }}"
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: smart-sectors-growing
+        title: Disk unreadable sectors increasing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 86400
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                delta(smartctl_device_attribute{attribute_value_type="raw",
+                  attribute_name=~"Current_Pending_Sector|Offline_Uncorrectable|Reported_Uncorrect"}[1d])
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        for: 0s
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.attribute_name }} on {{ $labels.host }} {{ $labels.device }} rose by {{ $values.A }} in a day"
+          description: "Sectors the drive could not read. smartctl -a /dev/{{ $labels.device }}"
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: disk-hot
+        title: Disk running hot
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                smartctl_device_temperature
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [75]
+        for: 30m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.device }} on {{ $labels.host }} at {{ $values.A }}C for 30 minutes"
+          description: ""
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      # SATA SSDs count rated write endurance down from 100 (Intel: Media_Wearout_Indicator).
+      # virt1's Intel 540s read 19 in Dec 2026 and drops about one point a month.
+      - uid: ssd-wearout
+        title: SSD nearly worn out
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                min by (host, device) (smartctl_device_attribute{attribute_value_type="value",
+                  attribute_name=~"Media_Wearout_Indicator|Wear_Leveling_Count|SSD_Life_Left|Percent_Lifetime_Remain",
+                  host!=""}) unless on (host, device) smartctl_device_rotation_rate > 0
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [10]
+        for: 6h
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "SSD {{ $labels.device }} on {{ $labels.host }} has {{ $values.A }}% of its rated write endurance left"
+          description: "Plan a replacement; it may keep working well past 0, but reallocations and read errors get likelier."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          group_by: [grafana_folder, alertname, host]
+          group_wait: 1m
+          group_interval: 10m
+          repeat_interval: 168h

@@ -23,3 +23,8 @@ ssh_public_keys:
 # OPNsense router (roles/opnsense, opnsense.yml)
 opnsense_host: "10.0.2.254"
 opnsense_fqdn: "opnsense.hopk.net"
+
+# VM reboot time for unattended-upgrades, in VM time (UTC): 7 AM Eastern in winter, 8 AM in
+# summer. After the 4 AM borgmatic run, which pulls from the VMs for up to ~2 hours. Here rather
+# than in the role so the monitor role's Grafana mute timing (30 min from this) sees it too.
+unattended_upgrades_reboot_time: "12:00"

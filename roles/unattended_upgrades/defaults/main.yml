@@ -1,9 +1,5 @@
-# Reboot at 04:00 when an update needs it (kernel, libc, ...). VMs only: rebooting a
+# Reboot at unattended_upgrades_reboot_time (group_vars/all/config_vars.yml) when an update
+# needs it (kernel, libc, ...). VMs only: rebooting a
 # hypervisor takes its VMs down, so virt1/virt2 are rebooted by update-services.yml.
 # Every VM is cloned from the UEFI template (media1 too, since its Dec 2026 rebuild).
 unattended_upgrades_reboot: "{{ inventory_hostname in groups['vms'] }}"
-unattended_upgrades_reboot_time: "04:00"
-
-# VMs mail through roles/mail_relay. Proxmox uses its own postfix, which forwards root's
-# mail to the address set on root@pam (Datacenter > Users).
-unattended_upgrades_mail: "{{ owner_email if inventory_hostname in groups['vms'] else 'root' }}"

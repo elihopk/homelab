@@ -3,8 +3,16 @@
 # its /etc/nftables.conf starts with "flush ruleset", which would wipe Docker's rules.
 [Unit]
 Description=Homelab host firewall (nftables table inet homelab_fw)
+# DefaultDependencies=no as in Debian's nftables.service. Without it the implicit
+# After=basic.target makes an ordering cycle with cloud-init-network.service
+# (Before=sysinit.target, after network-pre.target): systemd drops cloud-init-network's
+# start job, so cloud-init 25.1 waits forever and boot never finishes.
+DefaultDependencies=no
+After=local-fs.target
 Wants=network-pre.target
 Before=network-pre.target docker.service
+Conflicts=shutdown.target
+Before=shutdown.target
 
 [Service]
 Type=oneshot

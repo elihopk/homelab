@@ -1,9 +1,3 @@
-- name: Include cadvisor with variables
-  ansible.builtin.include_role:
-    name: prometheus.prometheus.cadvisor
-  vars:
-    cadvisor_port: 8085
-
 - name: Become Block
   become: true
   block:
@@ -76,17 +70,33 @@
         name: "{{ ansible_user }}"
         group: docker
 
+# After Docker is installed: cAdvisor only hooks into Docker if the daemon is there when it
+# starts, otherwise it never reports container names. Only the compose labels are kept
+# (all labels multiplied every container series by ~15 label pairs).
+- name: Include cadvisor with variables
+  ansible.builtin.include_role:
+    name: prometheus.prometheus.cadvisor
+  vars:
+    cadvisor_port: 8085
+    cadvisor_store_container_labels: false
+    cadvisor_whitelisted_container_labels:
+      - com.docker.compose.project
+      - com.docker.compose.service
+
 - name: Create Alloy Compose
   when: inventory_hostname != "monitor"
   become: true
   block:
-    - name: Create Alloy Directory
+    - name: Create Alloy Directories
       ansible.builtin.file:
-        path: "/home/{{ ansible_user }}/alloy"
+        path: "{{ item }}"
         state: directory
         mode: "0755"
         owner: "{{ ansible_user }}"
         group: 994
+      loop:
+        - "/home/{{ ansible_user }}/alloy"
+        - "/home/{{ ansible_user }}/alloy/data"
 
     - name: Render Docker Compose
       ansible.builtin.template:

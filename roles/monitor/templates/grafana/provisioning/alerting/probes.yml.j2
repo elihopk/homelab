@@ -1,0 +1,234 @@
+# Reachability: blackbox probes (Prometheus jobs blackbox-public / blackbox-backend) and
+# the *arr apps' own health checks (exportarr). See roles/monitor/templates/blackbox.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: probes
+    folder: Homelab
+    interval: 1m
+    rules:
+      - uid: site-unreachable
+        title: Site unreachable from outside
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                probe_success{job="blackbox-public"}
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+        for: 5m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} has failed its probe for 5 minutes"
+          description: "Checked through DNS, the WAN and Traefik. If every site fails at once: WAN, Traefik or the CrowdSec bouncer (429). If only this one: see its backend probe."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, instance]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: backend-down
+        title: App not answering
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                probe_success{job="blackbox-backend"}
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+        for: 5m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.name }} on {{ $labels.host }} is not answering on {{ $labels.instance }}"
+          description: "Probed directly, without Traefik. Container stopped, crash-looping or its TLS cert broke."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, instance]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: cert-expiring-public
+        title: Public certificate expiring
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                min by (instance) ((probe_ssl_earliest_cert_expiry{job="blackbox-public"} - time()) / 86400)
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [14]
+        for: 1h
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "The certificate for {{ $labels.instance }} expires in {{ printf \"%.0f\" $values.A.Value }} days"
+          description: "Let's Encrypt renews at 30 days left, so under 14 means Traefik's renewal (Namecheap DNS-01) is failing. Check Traefik logs for acme."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, instance]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: cert-expiring-backend
+        title: Internal certificate expiring
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                min by (name, host) ((probe_ssl_earliest_cert_expiry{job="blackbox-backend"} - time()) / 86400)
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [21]
+        for: 1h
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "The local-CA certificate for {{ $labels.name }} on {{ $labels.host }} expires in {{ printf \"%.0f\" $values.A.Value }} days"
+          description: "Reissue with the pki role (homelab-services.yml), then restart the app."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, instance]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h
+
+      - uid: arr-health-error
+        title: Media app health error
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: {{ monitor_grafana_prometheus_uid }}
+            model:
+              refId: A
+              expr: >-
+                sum by (app, message) ({job="exportarr", __name__=~".+_system_health_issues", type="error"})
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        for: 30m
+        noDataState: OK
+        # A failed query (Prometheus restarting during a deploy) keeps the last state
+        # instead of sending a "DatasourceError" alert.
+        execErrState: KeepLast
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.app }}: {{ $labels.message }}"
+          description: "The app's own health check (System > Status). Errors only; warnings and notices are on the Media dashboard."
+{% endraw %}
+        notification_settings:
+          receiver: Homelab email (provisioned)
+          mute_time_intervals: [VM reboot window]
+          group_by: [grafana_folder, alertname, instance]
+          group_wait: 1m
+          group_interval: 10m
+          # Still-firing alerts remind twice a day, not every 4 hours.
+          repeat_interval: 12h

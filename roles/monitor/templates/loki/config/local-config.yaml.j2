@@ -1,5 +1,7 @@
-# This is a complete configuration to deploy Loki backed by the filesystem.
-# The index will be shipped to the storage via tsdb-shipper.
+# Single-binary Loki on the filesystem.
+# Everything lives under /loki, the ./monitor/loki/data volume. (It used to be /tmp/loki
+# inside the container, so every container recreate, Watchtower update or deploy wiped
+# all logs.)
 
 auth_enabled: false
 
@@ -12,7 +14,7 @@ common:
     kvstore:
       store: inmemory
   replication_factor: 1
-  path_prefix: /tmp/loki
+  path_prefix: /loki
 
 schema_config:
   configs:
@@ -26,4 +28,20 @@ schema_config:
 
 storage_config:
   filesystem:
-    directory: /tmp/loki/chunks
+    directory: /loki/chunks
+
+limits_config:
+  # Keep 30 days, like Prometheus (compactor below does the deleting).
+  retention_period: {{ monitor_loki_retention }}
+  # Defaults are 4 MB/s with a 6 MB burst; an Alloy that starts over from the top of
+  # /var/log (new host, lost positions) sends far more and Loki dropped it as rate_limited.
+  ingestion_rate_mb: 16
+  ingestion_burst_size_mb: 64
+  # Lines up to a week old are still accepted, so Alloy catching up after an outage lands.
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem

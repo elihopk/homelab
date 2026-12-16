@@ -55,7 +55,7 @@ Runs no longer remove every container. Compose recreates containers whose compos
 ---
 
 ## Automatic Security Updates
-`unattended-upgrades` installs Debian security updates daily on every VM and both hypervisors (not the router). VMs reboot at 04:00 when an update needs it. Every VM, media1 included, is cloned from a UEFI template. The hypervisors never reboot on their own; `update-services.yml` reboots them one at a time. Failures are mailed to the owner through the maddy relay (VMs) or Proxmox's own postfix (hypervisors). Other repos (Docker, Proxmox) are still updated by `update-services.yml`.
+`unattended-upgrades` installs Debian security updates daily on every VM and both hypervisors (not the router). VMs reboot at 12:00 UTC (7 AM Eastern, 8 AM in summer) when an update needs it, after the 4 AM backup; Grafana mutes notifications from 12:00 to 12:30 UTC. Every VM, media1 included, is cloned from a UEFI template. The hypervisors never reboot on their own; `update-services.yml` reboots them one at a time. Failures are mailed to the owner through the maddy relay (VMs) or Proxmox's own postfix (hypervisors). Other repos (Docker, Proxmox) are still updated by `update-services.yml`.
 
 ---
 
