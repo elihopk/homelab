@@ -1426,7 +1426,7 @@
             "type": "loki",
             "uid": "aeu4k90up32f4c"
           },
-          "expr": "{host=\"media1\", container=~\"sonarr|radarr|prowlarr|bazarr|cleanuparr|qbittorrent|gluetun|sabnzbd|seerr|plex|tautulli\"} |~ `(?i)(level=(error|err|fatal|crit|panic)|\\b(error|fatal|panic|exception|traceback)\\b)` != `caller=metrics.go` !~ `(?i:level=\"?(info|debug|trace|warn|warning|notice)\\b|\"level\":\"(info|debug|trace|warn|warning|notice)\")|::(INFO|DEBUG|WARNING)::|\\b(INFO|DEBUG|WARN|WARNING|NOTICE)\\b|\\[(Info|Debug|Warn|Trace)\\]|\\|(Info|Debug|Warn|Trace)\\|`",
+          "expr": "{host=\"media1\", container=~\"sonarr|radarr|prowlarr|bazarr|cleanuparr|qbittorrent|gluetun|sabnzbd|seerr|plex|tautulli\"} |~ `(?i)(level=(error|err|fatal|crit|panic)|\\b(error|fatal|panic|exception|traceback)\\b)` != `caller=metrics.go` !~ `(?i:level=\"?(info|debug|trace|warn|warning|notice)\\b|\"level\":\"(info|debug|trace|warn|warning|notice)\")|::(INFO|DEBUG|WARNING)::|\\b(INFO|DEBUG|WARN|WARNING|NOTICE)\\b|\\[(Info|Debug|Warn|Trace)\\]|\\|(Info|Debug|Warn|Trace)\\|` !~ `^\\s+(at |--- End of|File \"|\\^+$|raise |self\\.|return |Exception data:|Severity:)|^--- End of`",
           "refId": "A",
           "queryType": "range"
         }

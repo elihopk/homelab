@@ -31,6 +31,9 @@ services:
       # required and the cert is verified (maddy serves the public *.hopk.net cert). The password is
       # URL-encoded ('/' too, since it would end the userinfo) and '$' doubled for Compose.
       - WATCHTOWER_NOTIFICATIONS_HOSTNAME={{ inventory_hostname }}
+      # Mail only failed updates (warn/error); successful updates are on the Grafana Homelab
+      # Overview "Watchtower updates" row, built from these containers' logs in Loki.
+      - WATCHTOWER_NOTIFICATIONS_LEVEL=warn
       - "WATCHTOWER_NOTIFICATION_URL=smtp://relay%40hopk.net:{{ smtp_relay_password | urlencode | replace('/', '%2F') | replace('$', '$$') }}@smtp.hopk.net:587/?fromaddress=watchtower%40hopk.net&fromname=Watchtower&toaddresses={{ owner_email | urlencode }}&auth=Plain&encryption=ExplicitTLS&usestarttls=yes&requirestarttls=yes"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

@@ -1588,7 +1588,7 @@
             "type": "loki",
             "uid": "aeu4k90up32f4c"
           },
-          "expr": "{host=\"$host\"} |~ `(?i)(level=(error|err|fatal|crit|panic)|\\b(error|fatal|panic|exception|traceback)\\b)` != `caller=metrics.go` !~ `(?i:level=\"?(info|debug|trace|warn|warning|notice)\\b|\"level\":\"(info|debug|trace|warn|warning|notice)\")|::(INFO|DEBUG|WARNING)::|\\b(INFO|DEBUG|WARN|WARNING|NOTICE)\\b|\\[(Info|Debug|Warn|Trace)\\]|\\|(Info|Debug|Warn|Trace)\\|`",
+          "expr": "{host=\"$host\"} |~ `(?i)(level=(error|err|fatal|crit|panic)|\\b(error|fatal|panic|exception|traceback)\\b)` != `caller=metrics.go` !~ `(?i:level=\"?(info|debug|trace|warn|warning|notice)\\b|\"level\":\"(info|debug|trace|warn|warning|notice)\")|::(INFO|DEBUG|WARNING)::|\\b(INFO|DEBUG|WARN|WARNING|NOTICE)\\b|\\[(Info|Debug|Warn|Trace)\\]|\\|(Info|Debug|Warn|Trace)\\|` !~ `^\\s+(at |--- End of|File \"|\\^+$|raise |self\\.|return |Exception data:|Severity:)|^--- End of`",
           "refId": "A",
           "queryType": "range"
         }

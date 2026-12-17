@@ -1510,7 +1510,7 @@
             "type": "loki",
             "uid": "aeu4k90up32f4c"
           },
-          "expr": "sum by (host) (count_over_time({host=~\".+\"} |~ `(?i)(level=(error|err|fatal|crit|panic)|\\b(error|fatal|panic|exception|traceback)\\b)` != `caller=metrics.go` !~ `(?i:level=\"?(info|debug|trace|warn|warning|notice)\\b|\"level\":\"(info|debug|trace|warn|warning|notice)\")|::(INFO|DEBUG|WARNING)::|\\b(INFO|DEBUG|WARN|WARNING|NOTICE)\\b|\\[(Info|Debug|Warn|Trace)\\]|\\|(Info|Debug|Warn|Trace)\\|` [$__auto]))",
+          "expr": "sum by (host) (count_over_time({host=~\".+\"} |~ `(?i)(level=(error|err|fatal|crit|panic)|\\b(error|fatal|panic|exception|traceback)\\b)` != `caller=metrics.go` !~ `(?i:level=\"?(info|debug|trace|warn|warning|notice)\\b|\"level\":\"(info|debug|trace|warn|warning|notice)\")|::(INFO|DEBUG|WARNING)::|\\b(INFO|DEBUG|WARN|WARNING|NOTICE)\\b|\\[(Info|Debug|Warn|Trace)\\]|\\|(Info|Debug|Warn|Trace)\\|` !~ `^\\s+(at |--- End of|File \"|\\^+$|raise |self\\.|return |Exception data:|Severity:)|^--- End of` [$__auto]))",
           "refId": "A",
           "queryType": "range",
           "legendFormat": "{{host}}"
@@ -1830,6 +1830,191 @@
       "gridPos": {
         "x": 16,
         "y": 43,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "row",
+      "title": "Watchtower updates",
+      "collapsed": false,
+      "id": 26,
+      "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "table",
+      "title": "Containers updated",
+      "description": "Containers Watchtower replaced with a new image in the selected time range (its own self-updates left out).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "deu4k77tnqw3kf"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "aeu4k90up32f4c"
+          },
+          "expr": "sum by (host, app) (count_over_time({container=\"watchtower\"} |= `msg=\"Started new container\"` | regexp `container=(?P<app>[^ ]+)` | app !~ `watchtower` [$__range]))",
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "host": "Host",
+              "app": "Container",
+              "Value #A": "Updates",
+              "Value": "Updates"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "Host",
+            "desc": false
+          }
+        ]
+      },
+      "id": 27,
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Updates and failures",
+      "description": "Failures are also emailed.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "deu4k77tnqw3kf"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "aeu4k90up32f4c"
+          },
+          "expr": "sum by (host) (count_over_time({container=\"watchtower\"} |= `msg=\"Started new container\"` | regexp `container=(?P<app>[^ ]+)` | app !~ `watchtower` [$__auto]))",
+          "refId": "A",
+          "queryType": "range",
+          "legendFormat": "{{host}} updated"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "aeu4k90up32f4c"
+          },
+          "expr": "sum by (host) (count_over_time({container=\"watchtower\"} |~ `level=(error|fatal)` [$__auto]))",
+          "refId": "B",
+          "queryType": "range",
+          "legendFormat": "{{host}} failed"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": 60000,
+            "axisSoftMin": 0,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "links": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 28,
+      "gridPos": {
+        "x": 8,
+        "y": 52,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "logs",
+      "title": "Watchtower activity",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "aeu4k90up32f4c"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "aeu4k90up32f4c"
+          },
+          "expr": "{container=\"watchtower\"} |~ `msg=\"(Found new image|Started new container|Update session completed)\"|level=(warn|error|fatal)` != `watchtower-old` != `image=ghcr.io/nicholas-fedor/watchtower`",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false,
+        "enableInfiniteScrolling": true,
+        "showControls": true
+      },
+      "id": 29,
+      "gridPos": {
+        "x": 16,
+        "y": 52,
         "w": 8,
         "h": 8
       }
