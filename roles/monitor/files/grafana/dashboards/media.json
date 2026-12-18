@@ -1125,8 +1125,8 @@
       "title": "Strikes",
       "description": "Strikes handed out in the selected time range (stalled, slow, failed import, ...).",
       "datasource": {
-        "type": "prometheus",
-        "uid": "deu4k77tnqw3kf"
+        "type": "loki",
+        "uid": "aeu4k90up32f4c"
       },
       "targets": [
         {
@@ -1188,8 +1188,8 @@
       "title": "Removed",
       "description": "Downloads removed after reaching max strikes in the selected time range; Cleanuparr then asks the *arr to search again.",
       "datasource": {
-        "type": "prometheus",
-        "uid": "deu4k77tnqw3kf"
+        "type": "loki",
+        "uid": "aeu4k90up32f4c"
       },
       "targets": [
         {
@@ -1251,8 +1251,8 @@
       "title": "Strikes by reason",
       "description": "Each bar is a strike Cleanuparr gave a queue item. Max strikes = removal + new search.",
       "datasource": {
-        "type": "prometheus",
-        "uid": "deu4k77tnqw3kf"
+        "type": "loki",
+        "uid": "aeu4k90up32f4c"
       },
       "targets": [
         {
@@ -1309,8 +1309,8 @@
       "title": "Removals",
       "description": "",
       "datasource": {
-        "type": "prometheus",
-        "uid": "deu4k77tnqw3kf"
+        "type": "loki",
+        "uid": "aeu4k90up32f4c"
       },
       "targets": [
         {

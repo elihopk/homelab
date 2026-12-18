@@ -9,6 +9,14 @@
     state: restarted
   become: true
 
+# After Restart docker, so cAdvisor registers its Docker factory against a running daemon.
+- name: Restart cadvisor
+  ansible.builtin.systemd:
+    name: cadvisor
+    state: restarted
+    daemon_reload: true
+  become: true
+
 - name: Restart compose stack
   community.docker.docker_compose_v2:
     project_src: "/home/{{ ansible_user }}"

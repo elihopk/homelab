@@ -83,6 +83,29 @@
       - com.docker.compose.project
       - com.docker.compose.service
 
+# The ordering above only covers the install run. On boot cAdvisor (After=network-online)
+# came up minutes before dockerd, its Docker factory timed out once and was never retried,
+# so 7 of 9 hosts lost container names after the 2026-12-17 reboots. Start it after Docker.
+- name: Create cAdvisor unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/cadvisor.service.d
+    state: directory
+    mode: "0755"
+  become: true
+
+- name: Start cAdvisor after Docker
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/cadvisor.service.d/after-docker.conf
+    content: |
+      [Unit]
+      After=docker.service
+      Wants=docker.service
+    mode: "0644"
+    owner: root
+    group: root
+  become: true
+  notify: Restart cadvisor
+
 - name: Create Alloy Compose
   when: inventory_hostname != "monitor"
   become: true

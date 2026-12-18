@@ -777,7 +777,7 @@
     {
       "type": "table",
       "title": "VMs",
-      "description": "From the Proxmox API. Memory is what the guest has touched (includes its page cache), so it runs high. Click a VM for its Host Detail dashboard.",
+      "description": "From the Proxmox API. Memory comes from inside the guest where it reports it (node_exporter, or the OPNsense exporter for the router); otherwise it is what Proxmox sees the guest touch, page cache included, so it runs high. Click a VM for its Host Detail dashboard.",
       "datasource": {
         "type": "prometheus",
         "uid": "deu4k77tnqw3kf"
@@ -812,7 +812,7 @@
             "type": "prometheus",
             "uid": "deu4k77tnqw3kf"
           },
-          "expr": "max by (name) (label_replace(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes, \"name\", \"$1\", \"host\", \"(.*)\")) or max by (name) (pve_memory_usage_bytes{id=~\"qemu/.*\"} / pve_memory_size_bytes * on(id) group_left(name) pve_guest_info)",
+          "expr": "max by (name) (label_replace(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes, \"name\", \"$1\", \"host\", \"(.*)\")) or max by (name) (label_replace(opnsense_memory_used_bytes / opnsense_memory_total_bytes, \"name\", \"opnsense\", \"\", \"\")) or max by (name) (pve_memory_usage_bytes{id=~\"qemu/.*\"} / pve_memory_size_bytes * on(id) group_left(name) pve_guest_info)",
           "refId": "C",
           "legendFormat": "__auto",
           "range": false,
@@ -1196,6 +1196,17 @@
           "legendFormat": "{{host}}",
           "range": false,
           "instant": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "deu4k77tnqw3kf"
+          },
+          "expr": "opnsense_memory_used_bytes / opnsense_memory_total_bytes",
+          "refId": "B",
+          "legendFormat": "opnsense",
+          "range": false,
+          "instant": true
         }
       ],
       "fieldConfig": {
@@ -1230,7 +1241,14 @@
             "mode": "thresholds"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "B" },
+            "properties": [
+              { "id": "links", "value": [ { "title": "OPNsense", "url": "/d/opnsense?${__url_time_range}" } ] }
+            ]
+          }
+        ]
       },
       "options": {
         "displayMode": "gradient",
@@ -1852,8 +1870,8 @@
       "title": "Containers updated",
       "description": "Containers Watchtower replaced with a new image in the selected time range (its own self-updates left out).",
       "datasource": {
-        "type": "prometheus",
-        "uid": "deu4k77tnqw3kf"
+        "type": "loki",
+        "uid": "aeu4k90up32f4c"
       },
       "targets": [
         {
@@ -1919,8 +1937,8 @@
       "title": "Updates and failures",
       "description": "Failures are also emailed.",
       "datasource": {
-        "type": "prometheus",
-        "uid": "deu4k77tnqw3kf"
+        "type": "loki",
+        "uid": "aeu4k90up32f4c"
       },
       "targets": [
         {
