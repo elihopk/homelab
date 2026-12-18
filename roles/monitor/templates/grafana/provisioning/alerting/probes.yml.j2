@@ -44,9 +44,10 @@ groups:
           summary: "{{ $labels.instance }} has failed its probe for 5 minutes"
           description: "Checked through DNS, the WAN and Traefik. If every site fails at once: WAN, Traefik or the CrowdSec bouncer (429). If only this one: see its backend probe."
 {% endraw %}
+        # Backup window: borgmatic stops ownCloud nightly (mute-timings.yml).
         notification_settings:
           receiver: Homelab email (provisioned)
-          mute_time_intervals: [VM reboot window]
+          mute_time_intervals: [VM reboot window, Backup window]
           group_by: [grafana_folder, alertname, instance]
           group_wait: 1m
           group_interval: 10m
@@ -89,9 +90,10 @@ groups:
           summary: "{{ $labels.name }} on {{ $labels.host }} is not answering on {{ $labels.instance }}"
           description: "Probed directly, without Traefik. Container stopped, crash-looping or its TLS cert broke."
 {% endraw %}
+        # Backup window: borgmatic stops ownCloud nightly (mute-timings.yml).
         notification_settings:
           receiver: Homelab email (provisioned)
-          mute_time_intervals: [VM reboot window]
+          mute_time_intervals: [VM reboot window, Backup window]
           group_by: [grafana_folder, alertname, instance]
           group_wait: 1m
           group_interval: 10m

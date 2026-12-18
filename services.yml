@@ -16,6 +16,16 @@
     node_exporter_disabled_collectors:
       - thermal_zone
 
+  # The exporter roles' argument-spec checks always run (Ansible tags them "always") and
+  # read ansible_facts['system'], but the play's own fact gathering only runs with the
+  # "exporters" tag. Without this, any other --tags run fails here on both hypervisors.
+  pre_tasks:
+    - name: Gather Minimal Facts for the Exporter Roles
+      ansible.builtin.setup:
+        gather_subset: [min]
+      when: ansible_facts['system'] is not defined
+      tags: always
+
   roles:
     - apt_noninteractive
     - prometheus.prometheus.node_exporter

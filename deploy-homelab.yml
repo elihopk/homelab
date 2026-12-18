@@ -457,6 +457,75 @@
       when: "'C' not in deploy_nocow_attr.stdout.split()[0]"
       changed_when: true
 
+    # Weekly safety net for btrfs chunk churn. Copy-on-write VM images leave freed space
+    # scattered through half-empty data chunks until every chunk is allocated (virt1 hit
+    # 0 unallocated with ~50 GiB "free" in Dec 2026), and then metadata writes can fail with
+    # ENOSPC. Only balances when unallocated space is under 10% of the device, so the big
+    # HDD pool on virt2 is left alone and virt1's worn SSD isn't rewritten for nothing.
+    # Runs Sunday 07:00 Eastern, after the borgmatic window (04:00-06:00).
+    - name: Install btrfs Balance Script
+      tags: btrfs_balance
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/btrfs-balance-if-needed
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Managed by Ansible (deploy-homelab.yml). Balance / only if unallocated < 10%.
+          set -eu
+          unallocated() { btrfs filesystem usage -b / | awk '/Device unallocated:/ {print $3}'; }
+          size=$(btrfs filesystem usage -b / | awk '/Device size:/ {print $3}')
+          for usage in 50 75; do
+            free=$(unallocated)
+            if [ "$free" -ge $((size / 10)) ]; then
+              echo "unallocated $((free / 1073741824)) GiB of $((size / 1073741824)) GiB; nothing to do"
+              exit 0
+            fi
+            echo "unallocated $((free / 1073741824)) GiB; balancing data chunks under ${usage}% full"
+            btrfs balance start -dusage="$usage" /
+          done
+          echo "unallocated now $(( $(unallocated) / 1073741824 )) GiB"
+
+    - name: Install btrfs Balance Units
+      tags: btrfs_balance
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: btrfs-balance.service
+          content: |
+            # Managed by Ansible (deploy-homelab.yml).
+            [Unit]
+            Description=Balance btrfs data chunks when unallocated space runs low
+
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/btrfs-balance-if-needed
+            Nice=19
+            IOSchedulingClass=idle
+        - name: btrfs-balance.timer
+          content: |
+            # Managed by Ansible (deploy-homelab.yml).
+            [Unit]
+            Description=Weekly conditional btrfs balance
+
+            [Timer]
+            OnCalendar=Sun *-*-* 07:00:00 America/New_York
+            Persistent=true
+
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Enable btrfs Balance Timer
+      tags: btrfs_balance
+      ansible.builtin.systemd_service:
+        name: btrfs-balance.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+
     - name: Add nocow Directory Storage
       community.proxmox.proxmox_storage:
         api_host: "{{ ansible_host }}"

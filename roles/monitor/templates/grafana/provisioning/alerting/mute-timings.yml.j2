@@ -12,3 +12,15 @@ muteTimes:
           - start_time: "{{ unattended_upgrades_reboot_time | default('12:00') }}"
             end_time: "{{ '%02d' | format((unattended_upgrades_reboot_time | default('12:00')).split(':')[0] | int) }}:30"
         location: UTC
+  - orgId: 1
+    # borgmatic starts at 04:00 Eastern (+ up to 10 min random delay, roles/backup/files/
+    # borgmatic.timer) and stops ownCloud while it copies its files, so ownCloud's probes
+    # fail for about half an hour (04:09-04:41 on 2026-12-17). Runs so far end by about 05:15.
+    # Only the probe rules use this; a failed backup still alerts ("Systemd unit failed",
+    # "No successful backup in 26 hours"). Keep in step with the timer if it moves.
+    name: Backup window
+    time_intervals:
+      - times:
+          - start_time: "04:00"
+            end_time: "06:00"
+        location: America/New_York
