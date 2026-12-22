@@ -29,6 +29,9 @@
       "8.8.8.8:53",
       "8.8.4.4:53"
     ]
+[experimental]
+  # Exit if the plugin can't be downloaded, so Docker retries until the router is up.
+  abortOnPluginFailure = true
 [experimental.plugins]
   [experimental.plugins.bouncer]
     moduleName = "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin"
